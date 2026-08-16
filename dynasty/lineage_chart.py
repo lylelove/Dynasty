@@ -204,14 +204,14 @@ class LineageChartWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.TextAntialiasing)
-        painter.fillRect(self.rect(), QColor("#fffdf8"))
+        painter.fillRect(self.rect(), QColor("#faf8f1"))
 
         if not self._tree:
-            painter.setPen(QColor("#6b4e2e"))
+            painter.setPen(QColor("#8b8071"))
             painter.drawText(self.rect(), Qt.AlignCenter, "暂无世系")
             return
 
-        line_pen = QPen(QColor("#a67c3d"), 1.4)
+        line_pen = QPen(QColor("#d3c9b2"), 1.4)
         painter.setPen(line_pen)
         for node in self._nodes:
             if not node.children:
@@ -244,10 +244,10 @@ class LineageChartWidget(QWidget):
                 self._paint_expand(painter, self._expand_rect_down(node))
 
     def _paint_expand(self, painter, rect):
-        painter.setBrush(QBrush(QColor("#c4453c")))
-        painter.setPen(QPen(QColor("#b5893f"), 1.2))
+        painter.setBrush(QBrush(QColor("#b03d2e")))
+        painter.setPen(QPen(QColor("#8f2f22"), 1.2))
         painter.drawEllipse(rect)
-        painter.setPen(QPen(QColor("#fff8e7"), 2.0))
+        painter.setPen(QPen(QColor("#f7f1e3"), 2.0))
         cx = rect.center().x()
         cy = rect.center().y()
         arm = EXPAND_R * 0.45
@@ -263,24 +263,24 @@ class LineageChartWidget(QWidget):
 
         # 卡片背景一律浅色（规范见 docs/modules/04-styles.md），身份差异靠边框区分
         if is_focus:
-            bg = QColor("#f5e6c8")
-            border = QColor("#b83a32")
+            bg = QColor("#f2e3dd")
+            border = QColor("#b03d2e")
             border_w = 2.2
         elif is_center:
-            bg = QColor("#f8edd8")
-            border = QColor("#a67c3d")
+            bg = QColor("#f3ecdd")
+            border = QColor("#a8874a")
             border_w = 1.8
         elif is_emp:
-            bg = QColor("#f8edd8")
-            border = QColor("#8b5a12")
+            bg = QColor("#f3ecdd")
+            border = QColor("#7a6a4a")
             border_w = 1.8
         elif not p.is_alive:
-            bg = QColor("#f3ead8")
-            border = QColor("#b0a090")
+            bg = QColor("#f1ede2")
+            border = QColor("#cfc4ab")
             border_w = 1.2
         else:
-            bg = QColor("#fffdf8")
-            border = QColor("#c4a574")
+            bg = QColor("#faf8f1")
+            border = QColor("#ddd3bd")
             border_w = 1.4
 
         path = QPainterPath()
@@ -302,9 +302,9 @@ class LineageChartWidget(QWidget):
             status += "·世子"
         sub = f"{title} · {status}" if title else status
 
-        text_color = QColor("#2c1810") if p.is_alive else QColor("#6b5a4a")
+        text_color = QColor("#29241d") if p.is_alive else QColor("#8b8071")
         if is_focus:
-            text_color = QColor("#7a1a14")
+            text_color = QColor("#8f2f22")
 
         name_rect = QRectF(rect.x() + 4, rect.y() + 6, rect.width() - 8, 22)
         sub_rect = QRectF(rect.x() + 4, rect.y() + 28, rect.width() - 8, 20)
@@ -313,7 +313,7 @@ class LineageChartWidget(QWidget):
         painter.setFont(name_font)
         painter.drawText(name_rect, Qt.AlignHCenter | Qt.AlignVCenter, name)
         painter.setFont(sub_font)
-        painter.setPen(QColor("#6b4e2e") if p.is_alive else QColor("#8a7a6a"))
+        painter.setPen(QColor("#8b8071") if p.is_alive else QColor("#b0a898"))
         painter.drawText(sub_rect, Qt.AlignHCenter | Qt.AlignTop, sub)
 
     # ── 交互 ──────────────────────────────────────────────

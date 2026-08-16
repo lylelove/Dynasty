@@ -81,6 +81,10 @@ class EmperorMixin:
 
                     # Find successor
                     succ_id = self.find_successor()
+                    if succ_id is None and self.emperor_age >= 14:
+                        # 帝崩无嗣且宗室无男丁：遗腹子承统，免王朝嗣绝中道倾覆
+                        # （年未及生育之龄者无从遗腹，仍依绝嗣终局）
+                        succ_id = self.spawn_posthumous_heir(emp_person)
                     if succ_id is None:
                         # No successor found, dynasty ends
                         # 上方 gamemin_emperor_change() 已记录末帝，此处不可再记，否则重复
@@ -118,6 +122,7 @@ class EmperorMixin:
         self.initial_dynasty_hp = hp
         self.reign_peak_dynasty_hp = hp
         self.reign_trough_dynasty_hp = hp
+        self._reign_mingjun_floor_used = False
 
     def _reign_years(self):
         history = self.current_emperor_nianhao_history or []
@@ -557,7 +562,7 @@ class EmperorMixin:
             self.emperor_age = succ.age
             self.emperor_ab = succ.ability
             # 登基时按年龄重算余寿，避免幼年低天寿继承导致壮年即崩
-            self.emperor_new_hp()
+            self.emperor_new_hp(succ)
             succ.hp = self.emperor_hp
             succ.title = "皇帝"
             succ.is_heir = False
@@ -595,11 +600,46 @@ class EmperorMixin:
 
         self.reset_reign_fortune_tracking()
 
-    def emperor_new_hp(self):
+    def spawn_posthumous_heir(self, deceased):
+        """帝崩无嗣、宗室无男丁时，遗腹子承统（天不绝嗣）。
+
+        保底享年三十有五（survival_floor），使幼君至少成长至诞育之年，
+        不至于国初数帝短祚而宗庙无主。纪事入编年，说明继统所自。
+        """
+        if not deceased:
+            return None
+
+        child_gen = deceased.generation + 1
+        child = Person(
+            self.next_pid,
+            self.get_random_name("M", generation=child_gen),
+            "M", self.year, deceased.id, None, child_gen,
+        )
+        child.title_rank = 1
+        child.survival_floor = 35
+        child.hp = max(child.hp, child.survival_floor)
+        self._register_person(child)
+        deceased.children.append(child.id)
+        self.next_pid += 1
+
+        self.event_happened.append({
+            "time": self.d_time,
+            "emperor": self.emperor_zunhao or self.emperor or "",
+            "emperor_id": self.emperor_id,
+            "event": "帝崩无嗣，宗室无承统者；大行皇帝遗腹子生于禁中，群臣定策拥立，大统得续。",
+        })
+        return child.id
+
+    def emperor_new_hp(self, successor=None):
         # 登基重掷终年（史实分布）：多数 40–69，亦有二三十而崩或高寿逾八旬者
         target_lifespan = roll_death_age()
-        # 幼帝亦可早崩：约 15% 概率仅得 2–9 年短祚（如冲质二帝、汉殇帝之例）
-        if random.random() < 0.15:
+        # 遗腹子承统等天不绝嗣之君：终年取保底，免幼冲早崩复致嗣绝
+        survival_floor = getattr(successor, "survival_floor", 0) if successor else 0
+        if survival_floor and target_lifespan < survival_floor:
+            target_lifespan = survival_floor
+        # 幼帝（嗣位时不足 15 岁）亦可早崩：约 15% 概率仅得 2–9 年短祚
+        # （如冲质二帝、汉殇帝之例）；长君嗣位不适用此分支
+        if self.emperor_age < 15 and random.random() < 0.15 and not survival_floor:
             self.emperor_hp = 2 + math.floor(random.random() * 8)
             return
         self.emperor_hp = target_lifespan - self.emperor_age

@@ -27,8 +27,19 @@
   2. `gamemin_shihao` 生成庙号/谥号/史评，写回 Person  
   3. `_record_emperor` 入 `listjson`（经 `gamemin_emperor_change`）  
   4. `find_successor`：  
+     - 无、且帝年 ≥14 → `spawn_posthumous_heir` 遗腹子承统（见 2.1），仍无继者才亡国  
      - 无 → 亡国 + 结束对话框  
      - 有 → 收回继位者私封，自动登基  
+
+### 2.1 `spawn_posthumous_heir` — 遗腹子承统（兜底）
+
+帝崩无嗣且宗室无男丁时的最后保障（天不绝嗣）：
+
+- 生成大行皇帝之遗腹子（生于帝崩当年），立为储君并记入编年纪事  
+- 保底享年 35（`Person.survival_floor`），`emperor_new_hp(successor)` 登基
+  重掷终年时取此下限且不触发幼帝短祚分支——幼君至少成长至诞育之年，
+  不致国初数帝短祚而宗庙无主  
+- 帝年 <14 者无从遗腹，仍按绝嗣终局  
 
 ---
 
@@ -104,7 +115,8 @@ merit ≈
 3. `dio` → `gamemin_emperor_new`：国祚 -2（保底 1），纪年归 1，继承年龄/能力/hp，title=皇帝，清旧封，生成新尊号，**重置在位国运轨迹**  
 4. 记新年号史、`emperor_id+1`、`ongame=True`  
 
-无继承人时的年龄/hp 后备：`emperor_new_age` / `emperor_new_hp`。
+无继承人时的年龄/hp 后备：`emperor_new_age` / `emperor_new_hp(successor)`
+（后者接受继位人，遗腹子等带 `survival_floor` 保底者终年取下限）。
 
 ---
 

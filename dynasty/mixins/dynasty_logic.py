@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """国祚结算、天下大势文案、开局与王朝覆灭重置。"""
+import random
+
 from dynasty.models import Person, roll_death_age
 
 
@@ -38,13 +40,84 @@ class DynastyLogicMixin:
         self.reign_trough_dynasty_hp = 100
         self.used_emperor_names.append(self.emperor)
         self.register_person_name(self.emperor)
+        # 开局播种宗室：开国之君并非孤身一人，免得前几代嗣绝而宗庙无主，
+        # 一局游戏未及展开便因「皇族无人」直接终局
+        self._seed_founder_family(emp_person)
         self.commit_nianhao(self.yearNumber)
         self.start_new_emperor_nianhao_history()
         self.init_court()
+        self.init_local_gov()
+        self.init_military()
+        self.init_eunuch()
+        self.init_exam()
         self.dynasty_function_st()
         self.record_dynasty_hp_history()
         self.update_ui()
         self.stacked_widget.setCurrentIndex(1)
+
+    def _seed_founder_family(self, founder):
+        """开局播种宗室：追尊先考 + 皇弟 + 皇子。
+
+        先考早逝于开国之年，仅为世系之根——帝与皇弟由此同出一父，
+        兄终弟及、过继、亲属称谓与世系树方有据可依；皇弟一至二人
+        为旁支储备；皇子一至三人为储贰之选。此后皆走既有生育/授爵
+        流程自然演化，不另开特权。
+        """
+        # 先考：享年约四十二至六十，卒于开国之年（纪年自 0 起）
+        father_age = 42 + random.randrange(19)
+        father_name = self.generate_full_name(
+            "M", surname=self.emperor_firstname, use_zibei=False
+        )
+        self.register_person_name(father_name)
+        father = Person(
+            self.next_pid, father_name, "M", self.year - father_age, None, None, 0
+        )
+        father.age = father_age
+        father.is_alive = False
+        father.death_year = self.year
+        self._register_person(father)
+        founder.father_id = father.id
+        self.next_pid += 1
+
+        # 皇弟：一至二人，年十六至二十四，例定亲王（待岁满授封）
+        for _ in range(1 + random.randrange(2)):
+            age = 16 + random.randrange(9)
+            bro = Person(
+                self.next_pid,
+                self.get_random_name("M", generation=founder.generation),
+                "M", self.year - age, father.id, None, founder.generation,
+            )
+            bro.age = age
+            bro.title_rank = 1
+            # 生于前朝，天寿按已活年数折算
+            bro.hp = max(6, roll_death_age() - age)
+            self._register_person(bro)
+            father.children.append(bro.id)
+            self.next_pid += 1
+
+        # 皇子：一至三人，长子三至九岁，余以次递减
+        son_count = 1 + random.randrange(3)
+        age = 3 + random.randrange(7)
+        for _ in range(son_count):
+            son = Person(
+                self.next_pid,
+                self.get_random_name("M", generation=founder.generation + 1),
+                "M", self.year - age, founder.id, None, founder.generation + 1,
+            )
+            son.age = age
+            son.title_rank = 1  # 皇子皆亲王
+            self._register_person(son)
+            founder.children.append(son.id)
+            self.next_pid += 1
+            age = max(0, age - 1 - random.randrange(3))
+
+        # 兄弟序按出生年排定（帝为长，弟次之），供兄终弟及定位用
+        father.children = sorted(
+            father.children + [founder.id],
+            key=lambda pid: (
+                self.get_person_by_id(pid).birth_year, pid
+            ),
+        )
 
     def record_dynasty_hp_history(self):
         """记录当年国运点位（含在位皇帝与年号），供王朝国运图。"""
@@ -63,15 +136,22 @@ class DynastyLogicMixin:
             self.dynasty_hp = self.dynasty_hp - (self.amuse / 60 * 2.5 / max(1, self.emperor_ab)) + (self.hardworking / 60 * self.emperor_ab / 15)
             # 相辅之力：贤相匡扶、庸臣蠹政（在职朝臣均能力 5 为中平，约 ±0.24/年）
             self.dynasty_hp += (self._court_avg_ability() - 5.0) * 0.06
+            # 地方治理：良牧安民、酷吏扰民（在职地方官均能力 5 为中平，约 ±0.16/年）
+            self.dynasty_hp += (self._local_gov_avg_ability() - 5.0) * 0.04
+            # 武备弛张：良将镇边御虏、庸帅丧师失地（约 ±0.12/年）
+            self.dynasty_hp += (self._military_avg_ability() - 5.0) * 0.03
             self.dynasty_age += 1
 
         if self.dynasty_hp >= 100:
             self.dynasty_hp = 100
 
-        # A brilliant ruler (ability >= 8) can keep the dynasty from collapsing
-        # below a floor of 15, but only while the dynasty still stands.
+        # A brilliant ruler (ability >= 8) can slow the dynasty's collapse,
+        # but cannot prevent it indefinitely — only buffers the first dip
+        # below 15 once per reign (after that, the decline runs its course).
         if 0 < self.dynasty_hp <= 15 and self.emperor_ab >= 8:
-            self.dynasty_hp = 15
+            if not getattr(self, "_reign_mingjun_floor_used", False):
+                self.dynasty_hp = 15
+                self._reign_mingjun_floor_used = True
 
         self.track_reign_dynasty_fortune()
         self.record_dynasty_hp_history()
@@ -118,6 +198,8 @@ class DynastyLogicMixin:
         self.used_person_names = set()
         self.used_nianhao = []
         self.used_zunhao = []
+        self.used_prince_shihao = set()
+        self._reign_mingjun_floor_used = False
         self.emperor_zunhao = ""
         self.emperor_zunhao_frags = []
         self.zunhao_last_add_year = 0
@@ -140,12 +222,39 @@ class DynastyLogicMixin:
         # 朝廷：与 init_game_state() 中的声明保持一致
         from dynasty.mixins.court import POST_SHOUFU, empty_post_history
         self.ministers = []
-        self.next_minister_id = 1
+        self.next_official_id = 1
         self.court_posts = {}
         self.post_history = empty_post_history()
         self.shoufu_history = self.post_history[POST_SHOUFU]
         self.used_minister_shihao = set()
         self.court_last_emperor_id = None
+
+        # 地方官：与 init_game_state() 中的声明保持一致
+        from dynasty.mixins.local_gov import empty_local_post_history
+        self.local_officials = []
+        self.local_posts = {}
+        self.local_post_history = empty_local_post_history()
+        self.used_local_shihao = set()
+
+        # 武官：与 init_game_state() 中的声明保持一致
+        from dynasty.mixins.military import empty_military_post_history
+        self.military_officials = []
+        self.military_posts = {}
+        self.military_post_history = empty_military_post_history()
+        self.used_military_shihao = set()
+
+        # 内臣：与 init_game_state() 中的声明保持一致
+        from dynasty.mixins.eunuch import empty_eunuch_post_history
+        self.eunuchs = []
+        self.eunuch_posts = {}
+        self.eunuch_post_history = empty_eunuch_post_history()
+        self.eunuch_last_emperor_id = None
+
+        # 科举：与 init_game_state() 中的声明保持一致
+        self.exam_sessions = []
+        self.scholars = []
+        self.next_exam_year = 1
+        self.exam_last_emperor_id = None
 
     def dynasty_function_st(self):
         if self.dynasty_hp >= 90:

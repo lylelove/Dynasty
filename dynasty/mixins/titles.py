@@ -68,6 +68,7 @@ class TitlesMixin:
         return "未封"
 
     def draw_title_name(self, rank):
+        """抽取封号：优先用未封之号；池尽回退时避开现役国主在用之号。"""
         if rank not in self.FIEF_RANKS:
             return ""
         pool = self.available_title_pools.get(rank, [])
@@ -76,7 +77,12 @@ class TitlesMixin:
 
         fallback_pool = self.rank_name_pools.get(rank, [])
         if fallback_pool:
-            return random.choice(fallback_pool)
+            in_use = {
+                p.title_name for p in self.people
+                if p.title_rank == rank and p.has_title and p.title_name
+            }
+            fresh = [n for n in fallback_pool if n not in in_use]
+            return random.choice(fresh or fallback_pool)
         return ""
 
     def format_alive_title(self, person):
@@ -132,6 +138,19 @@ class TitlesMixin:
         return random.choice(eligible)
 
     def choose_family_posthumous_word(self, person):
+        """宗室谥字：先纯掷取，再避一朝已用之谥（用尽则许复用）。"""
+        used = getattr(self, "used_prince_shihao", None)
+        if used is None:
+            used = self.used_prince_shihao = set()
+        word = self._roll_family_posthumous_word(person)
+        for _ in range(8):
+            if word not in used:
+                break
+            word = self._roll_family_posthumous_word(person)
+        used.add(word)
+        return word
+
+    def _roll_family_posthumous_word(self, person):
         context_score = person.ability
         age = person.age or 0
         if age >= 60:

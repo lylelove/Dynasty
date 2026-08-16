@@ -2,7 +2,7 @@
 
 **路径：** `dynasty/styles.py`  
 **类：** `StylesMixin`  
-**职责：** 向全局 `QApplication` 注入一套「宣纸明堂 · 朱漆金边」QSS。
+**职责：** 向全局 `QApplication` 注入一套「素笺·墨印」宋式极简 QSS。
 
 ---
 
@@ -12,26 +12,35 @@
 
 ### 视觉基调
 
-- 背景：米宣纸色 `#f5efe3` 渐变  
-- 文字：深褐 `#2c1810`  
+- 背景：宣纸素底 `#f3efe6`，卡片 / 表格面 `#faf8f1`  
+- 文字：墨色 `#29241d`，弱化文字 `#8b8071`  
 - 字体优先：楷体 / 仿宋 / 宋体  
-- 强调色：朱漆红 `#c4453c`、金边 `#c9a24b` / `#b5893f`  
-- **家族树 / 世系人物行背景必须浅色**：默认 `#fffdf8`、隔行 `#f3ead8`、悬停 `#f8edd8`、选中 `#f5e6c8`（勿用深红等深色作人物底）
+- 强调色：朱砂 `#b03d2e`（唯一强调色，用于主按钮、选中页签下划线、节标题朱钉、滑块轨、聚焦边框）  
+- 深色仅两处：匾额墨漆 `#2b2620` + 描金 `#a8874a`；其余控件一律素面平色、无渐变  
+- **家族树 / 世系人物行背景必须浅色**：默认 `#faf8f1`、隔行 `#f5f1e6`、悬停 `#f0ebdd`、选中 `#f2e3dd`（勿用深色作人物底）  
+- 自绘图（`lineage_chart.py`、`fortune_chart.py`）的硬编码色需与本表保持一致
 
 ### 使用了 `objectName` 的控件
 
 | objectName | 用途 |
 |------------|------|
-| `title_label` | 开始界面大标题「王 朝」 |
-| `subtitle_label` | 副标题、提示小字 |
-| `reign_banner` | 主界面「朝代 · 年号」匾额 |
-| `section_label` | 各区段标题（天下纪事、历代帝王…） |
+| `seal_label` | 开始界面朱文印章「王/朝」（视觉中心） |
+| `title_label` / `subtitle_label` | 开始界面标题、副标题 |
+| `start_card` / `form_caption` | 开始界面表单卡片及行首小字 |
+| `reign_banner` | 主界面「朝代 · 年号」墨漆匾额（全局页头） |
+| `stat_strip` / `stat_caption` / `stat_value` / `stat_vline` | 数据条卡片、小字注释、数值、竖分隔线 |
+| `hero_caption` / `hero_value` | 今上页大字帝名 |
+| `section_label` / `hint_label` | 各区段标题（朱钉左线）与淡字提示 |
+| `primary_btn` | 朱砂主按钮（开始游戏、自动运行、复制、重新开始） |
+| `ghost_small_btn` | 开始界面「另换」小描边按钮 |
+| `fief_*` | 宗藩页专用（列表、横幅、提示、分割条） |
+| `lineage_chart_*` | 世系图面板（scroll / hint / 全屏按钮） |
 
-在 `app.py` 里创建 `QLabel` 后调用 `setObjectName(...)` 才会吃到对应样式。
+在 `app.py` 里创建控件后调用 `setObjectName(...)` 才会吃到对应样式。
 
 ### 覆盖的 Qt 控件类型
 
-`QWidget`、`QMainWindow`、`QDialog`、`QLineEdit`、`QPushButton`、`QTabWidget`/`QTabBar`、`QTableWidget`/`QTreeWidget`、`QHeaderView`、`QSlider`、`QScrollBar`、`QLabel`。
+`QWidget`、`QMainWindow`、`QDialog`、`QLineEdit`、`QComboBox`、`QPushButton`、`QPlainTextEdit`、`QTabWidget`/`QTabBar`、`QTableWidget`/`QTreeWidget`、`QHeaderView`、`QSlider`、`QScrollBar`、`QSplitter`、`QToolTip`、`QLabel`。
 
 ---
 

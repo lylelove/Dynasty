@@ -5,24 +5,46 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QFormLayout, QDialog,
     QHeaderView, QTabWidget, QTableWidget, QSlider, QTableWidgetItem,
     QTreeWidget, QTreeWidgetItem, QComboBox, QSplitter, QAbstractItemView,
-    QPlainTextEdit, QApplication,
+    QPlainTextEdit, QApplication, QFrame, QGridLayout,
 )
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
 
 from dynasty.lineage_chart import LineageChartPanel
 from dynasty.fortune_chart import FortuneChartDialog
 from dynasty.mixins.court import ALL_POSTS, CourtMixin, post_display
 from dynasty.mixins.dynasty_logic import DynastyLogicMixin
 from dynasty.mixins.emperor import EmperorMixin
+from dynasty.mixins.eunuch import EunuchMixin
 from dynasty.mixins.events import EventsMixin
+from dynasty.mixins.exam import ExamMixin, scholar_rank_display, scholar_tier_display, scholar_waiting_status_display
 from dynasty.mixins.family import FamilyMixin
 from dynasty.mixins.history_prompt import HistoryPromptMixin
+from dynasty.mixins.local_gov import LocalGovMixin
+from dynasty.mixins.military import MilitaryMixin
 from dynasty.mixins.naming import NamingMixin
 from dynasty.mixins.succession import SuccessionMixin
 from dynasty.mixins.titles import TitlesMixin
 from dynasty.resources import ResourcesMixin
 from dynasty.state import GameStateMixin
 from dynasty.styles import StylesMixin
+
+
+_CN_DIGITS = "零一二三四五六七八九"
+
+
+def cn_year(n):
+    """阿拉伯纪年转汉字（元/三/二十三），上限九十九。"""
+    if n <= 0 or n >= 100:
+        return str(n)
+    if n < 10:
+        return _CN_DIGITS[n]
+    if n == 10:
+        return "十"
+    if n < 20:
+        return "十" + _CN_DIGITS[n % 10]
+    tens, ones = divmod(n, 10)
+    return _CN_DIGITS[tens] + "十" + (_CN_DIGITS[ones] if ones else "")
 
 
 class DynastyApp(
@@ -38,6 +60,10 @@ class DynastyApp(
     EmperorMixin,
     DynastyLogicMixin,
     HistoryPromptMixin,
+    LocalGovMixin,
+    MilitaryMixin,
+    EunuchMixin,
+    ExamMixin,
     QMainWindow,
 ):
     """王朝模拟主窗口：组合各功能 Mixin，负责界面与年度主循环编排。"""
@@ -45,7 +71,8 @@ class DynastyApp(
     def __init__(self):
         super().__init__()
         self.setWindowTitle("王朝 V1.00")
-        self.resize(1000, 700)
+        self.resize(1120, 720)
+        self.setMinimumSize(960, 640)
 
         # Initialize Game State
         self.init_game_state()
@@ -117,6 +144,7 @@ class DynastyApp(
 
         end_btn_row = QHBoxLayout()
         self.end_game_restart_btn = QPushButton("重新开始")
+        self.end_game_restart_btn.setObjectName("primary_btn")
         self.end_game_browse_btn = QPushButton("翻阅国史")
         self.end_game_export_btn = QPushButton("导出提示词")
         end_btn_row.addWidget(self.end_game_restart_btn)
@@ -143,64 +171,88 @@ class DynastyApp(
         self.export_prompt_btn.show()
 
     def setup_start_screen(self):
-        layout = QVBoxLayout()
-        layout.setContentsMargins(40, 30, 40, 30)
+        """开始界面：素笺留白，朱印点题，表单收于一张卡片。"""
+        layout = QVBoxLayout(self.start_screen)
+        layout.setContentsMargins(60, 36, 60, 40)
+        layout.setSpacing(0)
 
-        # 醒目标题，增强代入感
-        title = QLabel("王 朝")
-        title.setObjectName("title_label")
-        subtitle = QLabel("—— 一代天骄，执掌乾坤 ——")
+        layout.addStretch(3)
+
+        # 朱文印章即标题
+        seal = QLabel("王\n朝")
+        seal.setObjectName("seal_label")
+        seal.setAlignment(Qt.AlignCenter)
+        seal.setFixedSize(96, 132)
+        layout.addWidget(seal, 0, Qt.AlignHCenter)
+
+        subtitle = QLabel("一代天骄　执掌乾坤")
         subtitle.setObjectName("subtitle_label")
-        layout.addWidget(title)
+        subtitle.setAlignment(Qt.AlignCenter)
+        layout.addSpacing(16)
         layout.addWidget(subtitle)
 
-        form_layout = QFormLayout()
+        layout.addSpacing(30)
 
-        # Dynasty input
+        card = QFrame()
+        card.setObjectName("start_card")
+        card.setFixedWidth(432)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(26, 22, 26, 24)
+        card_layout.setSpacing(13)
+
+        def add_form_row(caption, field, refresh_btn):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            cap = QLabel(caption)
+            cap.setObjectName("form_caption")
+            cap.setFixedWidth(44)
+            refresh_btn.setObjectName("ghost_small_btn")
+            row.addWidget(cap)
+            row.addWidget(field, 1)
+            row.addWidget(refresh_btn)
+            card_layout.addLayout(row)
+
         self.dynasty_input = QLineEdit()
         self.dynasty_input.setReadOnly(True)
-        self.dynasty_btn = QPushButton("刷新")
-        dynasty_layout = QHBoxLayout()
-        dynasty_layout.addWidget(self.dynasty_input)
-        dynasty_layout.addWidget(self.dynasty_btn)
-        form_layout.addRow("朝代:", dynasty_layout)
+        self.dynasty_btn = QPushButton("另换")
+        add_form_row("国号", self.dynasty_input, self.dynasty_btn)
 
-        # Emperor input
         self.emperor_input = QLineEdit()
         self.emperor_input.setReadOnly(True)
-        self.emperor_btn = QPushButton("刷新")
-        emperor_layout = QHBoxLayout()
-        emperor_layout.addWidget(self.emperor_input)
-        emperor_layout.addWidget(self.emperor_btn)
-        form_layout.addRow("皇帝:", emperor_layout)
+        self.emperor_btn = QPushButton("另换")
+        add_form_row("帝名", self.emperor_input, self.emperor_btn)
 
-        # Year number input
         self.year_number_input = QLineEdit()
         self.year_number_input.setReadOnly(True)
-        self.year_number_btn = QPushButton("刷新")
-        year_number_layout = QHBoxLayout()
-        year_number_layout.addWidget(self.year_number_input)
-        year_number_layout.addWidget(self.year_number_btn)
-        form_layout.addRow("年号:", year_number_layout)
+        self.year_number_btn = QPushButton("另换")
+        add_form_row("年号", self.year_number_input, self.year_number_btn)
 
-        # 字辈：下拉备选 + 可手改 + 刷新随机
+        # 字辈：下拉备选 + 可刷新随机
         self.zibei_combo = QComboBox()
         self.zibei_combo.setEditable(False)
         self.zibei_combo.addItems(self.zibei_options)
         self.zibei_combo.setCurrentIndex(0)
-        self.zibei_btn = QPushButton("刷新")
-        zibei_layout = QHBoxLayout()
-        zibei_layout.addWidget(self.zibei_combo)
-        zibei_layout.addWidget(self.zibei_btn)
-        form_layout.addRow("字辈:", zibei_layout)
+        self.zibei_btn = QPushButton("另换")
+        add_form_row("字辈", self.zibei_combo, self.zibei_btn)
 
-        layout.addLayout(form_layout)
+        layout.addWidget(card, 0, Qt.AlignHCenter)
 
-        # Start Button
-        self.start_btn = QPushButton("开始游戏")
-        layout.addWidget(self.start_btn)
+        # 开始按钮
+        self.start_btn = QPushButton("开 始 游 戏")
+        self.start_btn.setObjectName("primary_btn")
+        self.start_btn.setFixedWidth(432)
+        self.start_btn.setMinimumHeight(44)
+        layout.addSpacing(18)
+        layout.addWidget(self.start_btn, 0, Qt.AlignHCenter)
 
-        self.start_screen.setLayout(layout)
+        hint = QLabel("国号、帝名、年号与字辈皆随机生成，可逐项另换")
+        hint.setObjectName("hint_label")
+        hint.setAlignment(Qt.AlignCenter)
+        layout.addSpacing(12)
+        layout.addWidget(hint)
+
+        layout.addStretch(4)
+
         # Connect signals
         self.dynasty_btn.clicked.connect(self.dynasty_change_name)
         self.emperor_btn.clicked.connect(self.emperor_change_name)
@@ -242,6 +294,14 @@ class DynastyApp(
             # 亡国当年仍结算朝廷（卒/谥/致仕终老），避免终局花名册「超寿犹在」
             if self.court_posts:
                 self.gamemin_court()
+            if self.local_posts:
+                self.gamemin_local_gov()
+            if self.military_posts:
+                self.gamemin_military()
+            if self.eunuch_posts:
+                self.gamemin_eunuch()
+            if self.scholars:
+                self.gamemin_exam()
             self.update_ui()
             return
 
@@ -252,6 +312,10 @@ class DynastyApp(
         self.update_crown_prince() # Calls update_heirs internally
         self.gamemin_family_shihao_titles()
         self.gamemin_court()
+        self.gamemin_exam()
+        self.gamemin_local_gov()
+        self.gamemin_military()
+        self.gamemin_eunuch()
         self.prune_unimportant_people()
         self.dynasty_function_st()
         self.update_ui()
@@ -259,34 +323,25 @@ class DynastyApp(
     def update_ui(self):
 
         # 朝代年号匾额
-        reign_text = f"　{self.dynasty}　·　{self.yearNumber}　"
+        era = "元" if self.jinian == 1 else cn_year(self.jinian)
+        reign_text = f"　{self.dynasty}　·　{self.yearNumber}{era}年　"
         self.reign_banner.setText(reign_text)
 
         # Update Tab 1
         self.dynasty_label.setText(self.dynasty)
         self.emperor_label.setText(self.emperor)
         self.year_number_label.setText(self.yearNumber)
-        self.jinian_label.setText("元" if self.jinian == 1 else str(self.jinian))
+        self.jinian_label.setText(era)
         self.dynasty_st_label.setText(self.dynasty_st)
         self.emperor_hp_label.setText(str(round(self.emperor_hp)))
 
         # Event Table：仅显示最新 50 条；完整历史仍保留在 event_happened（结束界面展示全部）
         events = self.event_happened[1:]
         display_events = events[-50:] if len(events) > 50 else events
-        shown = self.event_table.rowCount()
-        need_rebuild = shown > len(display_events)
-        if not need_rebuild and shown > 0 and display_events:
-            first = self.event_table.item(0, 0)
-            first_ev = self.event_table.item(0, 2)
-            # 时间可能重复（同年改元记两条），需连事件文本一并比对
-            if (first is None or first.text() != display_events[0].get("time", "")
-                    or first_ev is None or first_ev.text() != display_events[0].get("event", "")):
-                need_rebuild = True
-        if need_rebuild:
-            self.event_table.setRowCount(0)
-            shown = 0
-        for i in range(shown, len(display_events)):
-            ev = display_events[i]
+        # 改元可能原地修改已显示事件的时间字段，增量刷新难以捕捉，
+        # 表格至多 50 行，直接全量重建简单可靠
+        self.event_table.setRowCount(0)
+        for i, ev in enumerate(display_events):
             self.event_table.insertRow(i)
             self.event_table.setItem(i, 0, QTableWidgetItem(ev.get("time", "")))
             self.event_table.setItem(i, 1, QTableWidgetItem(ev.get("emperor", "")))
@@ -357,6 +412,753 @@ class DynastyApp(
         need_court = tab_idx == 5 or (self.year % 5 == 0)
         if need_court and hasattr(self, "court_table"):
             self.update_court_ui()
+            if hasattr(self, "eunuch_table"):
+                self.update_eunuch_ui()
+
+        # 地方 Tab 同样节流：当前页或每 5 年刷新
+        need_local = tab_idx == 6 or (self.year % 5 == 0)
+        if need_local and hasattr(self, "local_table"):
+            self.update_local_gov_ui()
+
+        # 武备 Tab 同样节流：当前页或每 5 年刷新
+        need_military = tab_idx == 7 or (self.year % 5 == 0)
+        if need_military and hasattr(self, "military_table"):
+            self.update_military_ui()
+
+        # 科举 Tab 同样节流：当前页或每 5 年刷新
+        need_exam = tab_idx == 8 or (self.year % 5 == 0)
+        if need_exam and hasattr(self, "exam_table"):
+            self.update_exam_ui()
+
+    def update_local_gov_ui(self):
+        from dynasty.mixins.local_gov import (
+            REGIONS, ZONGDU_AREAS, POST_ZONGDU, region_seats, post_with_seat,
+        )
+
+        self.local_table.setRowCount(0)
+        row = 0
+        # 总督辖区在前（跨省军务），次两京一十三省自高至低（府皆专名）
+        for area in ZONGDU_AREAS:
+            o = self.get_post_official(area, POST_ZONGDU, 0)
+            self.local_table.insertRow(row)
+            self._set_local_post_item(row, area, "总督", (area, POST_ZONGDU, 0))
+            self._fill_local_table_row(row, o)
+            row += 1
+        for region in REGIONS:
+            for post, seat in region_seats(region):
+                o = self.get_post_official(region, post, seat)
+                self.local_table.insertRow(row)
+                self._set_local_post_item(
+                    row, region, post_with_seat(post, seat), (region, post, seat)
+                )
+                self._fill_local_table_row(row, o)
+                row += 1
+
+    def _set_local_post_item(self, row, prov, post, key):
+        """地方表省份/职位列：职位项携带席位键，点击弹出该席历任。"""
+        self.local_table.setItem(row, 0, QTableWidgetItem(prov))
+        post_item = QTableWidgetItem(post)
+        post_item.setData(Qt.UserRole, key)
+        post_item.setToolTip("点击职位查看该席历任")
+        self.local_table.setItem(row, 1, post_item)
+
+    def _fill_local_table_row(self, row, o):
+        """地方表一行的官员数据填充（虚位画「—」）。"""
+        if o is None:
+            self.local_table.setItem(row, 2, QTableWidgetItem("（虚位）"))
+            for c in range(3, 8):
+                self.local_table.setItem(row, c, QTableWidgetItem("—"))
+            return
+        name_item = QTableWidgetItem(o.name)
+        name_item.setData(Qt.UserRole, o.id)
+        name_item.setToolTip("点击姓名查看详情")
+        self.local_table.setItem(row, 2, name_item)
+        self.local_table.setItem(row, 3, QTableWidgetItem(str(o.age)))
+        self.local_table.setItem(row, 4, QTableWidgetItem(str(o.ability)))
+        self.local_table.setItem(row, 5, QTableWidgetItem(str(max(0, self.year - o.post_since_year))))
+        self.local_table.setItem(row, 6, QTableWidgetItem(str(max(0, self.year - o.entry_year))))
+        merit_txt = str(o.merit)
+        if o.merit > 0:
+            merit_txt = "+" + merit_txt
+        self.local_table.setItem(row, 7, QTableWidgetItem(merit_txt))
+
+    def on_local_table_clicked(self, row, column):
+        # 点姓名 → 官员详情；点职位等其它列 → 该席历任名录
+        if column == 2:
+            name_item = self.local_table.item(row, 2)
+            if name_item:
+                oid = name_item.data(Qt.UserRole)
+                if oid is not None:
+                    self.show_local_official_detail_dialog(int(oid))
+                    return
+        post_item = self.local_table.item(row, 1)
+        if not post_item:
+            return
+        key = post_item.data(Qt.UserRole)
+        if key:
+            self.show_local_seat_history_dialog(key)
+
+    def show_local_seat_history_dialog(self, key):
+        """弹出某地方席位的历任名录（姓名、能力、任期、去向、谥号）。"""
+        from dynasty.mixins.court import format_term_years
+        from dynasty.mixins.local_gov import LOCAL_EXIT_LABELS, post_with_seat
+
+        prov, post, index = key
+        history = self.local_post_history.get(key) or []
+        if isinstance(index, str) and index:
+            seat_label = f"{prov} · {post_with_seat(post, index)}"
+        else:
+            seat_label = f"{prov}{post}"
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"历任 · {seat_label}")
+        dialog.resize(640, 460)
+        layout = QVBoxLayout()
+
+        section = QLabel(f"历任 · {seat_label}")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
+
+        holder = self.get_post_official(prov, post, index)
+        if holder is not None:
+            tenure = max(0, self.year - holder.post_since_year)
+            career = max(0, self.year - holder.entry_year)
+            holder_row = QHBoxLayout()
+            holder_row.setContentsMargins(0, 0, 0, 0)
+            holder_row.setSpacing(0)
+            holder_prefix = QLabel("现任：")
+            holder_row.addWidget(holder_prefix)
+            holder_btn = QPushButton(holder.name)
+            holder_btn.setFlat(True)
+            holder_btn.setCursor(Qt.PointingHandCursor)
+            holder_btn.setToolTip("点击姓名查看详情")
+            holder_btn.clicked.connect(
+                lambda _=False, oid=holder.id: self.show_local_official_detail_dialog(oid)
+            )
+            holder_row.addWidget(holder_btn)
+            holder_suffix = QLabel(
+                f"　·　能力 {holder.ability}　·　本任 {tenure} 年　·　仕途 {career} 年"
+            )
+            holder_row.addWidget(holder_suffix)
+            holder_row.addStretch(1)
+            layout.addLayout(holder_row)
+        else:
+            layout.addWidget(QLabel("现任：（虚位）"))
+
+        table = QTableWidget()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnCount(5)
+        table.setHorizontalHeaderLabels(["姓名", "能力", "任期", "去向", "谥号"])
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setRowCount(0)
+        for i, rec in enumerate(history):
+            table.insertRow(i)
+            name_item = QTableWidgetItem(rec["name"])
+            name_item.setData(Qt.UserRole, rec.get("mid"))
+            name_item.setToolTip("点击姓名查看详情")
+            table.setItem(i, 0, name_item)
+            table.setItem(i, 1, QTableWidgetItem(str(rec["ability"])))
+            table.setItem(
+                i, 2,
+                QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
+            )
+            exit_txt = LOCAL_EXIT_LABELS.get(rec["exit"], rec["exit"]) or "在任"
+            table.setItem(i, 3, QTableWidgetItem(exit_txt))
+            person = self.resolve_official_anywhere(rec.get("mid"))
+            shi = ""
+            if person is not None and not person.is_alive and person.shihao:
+                shi = person.shihao
+            table.setItem(i, 4, QTableWidgetItem(shi or "—"))
+        if history:
+            table.scrollToBottom()
+
+        def on_hist_clicked(row, column):
+            if column != 0:
+                return
+            item = table.item(row, 0)
+            if not item:
+                return
+            oid = item.data(Qt.UserRole)
+            if oid is not None:
+                self.show_local_official_detail_dialog(int(oid))
+
+        table.cellClicked.connect(on_hist_clicked)
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
+
+    def show_local_official_detail_dialog(self, oid):
+        """弹出地方官个人详情：履历、材具、政绩、去向等。"""
+        from dynasty.mixins.court import format_term_years
+        from dynasty.mixins.local_gov import (
+            LOCAL_EXIT_LABELS, LOCAL_POST_PINJI, local_official_title, post_with_seat,
+        )
+
+        person = self.resolve_official_anywhere(oid)
+        if person is None:
+            return
+        # 该人现为武官（不应发生，武官不与文官互转，防误弹）：改弹武臣详情
+        if getattr(person, "is_military", False):
+            self.show_military_detail_dialog(person.id)
+            return
+        # 该人当前已在朝堂为朝臣（升迁后）：改弹朝臣详情
+        if not hasattr(person, "province"):
+            self.show_minister_detail_dialog(person.id)
+            return
+        o = person
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"地方官 · {o.name}")
+        dialog.resize(560, 480)
+        layout = QVBoxLayout()
+
+        section = QLabel("地方官详情")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
+
+        form = QFormLayout()
+        form.addRow("姓名:", QLabel(o.name))
+        if getattr(o, "exam_origin", ""):
+            form.addRow("出身:", QLabel(o.exam_origin))
+        form.addRow("职位:", QLabel(local_official_title(o)))
+        form.addRow("品级:", QLabel(LOCAL_POST_PINJI.get(o.post, "—")))
+        age_now = self.year - o.birth_year if o.is_alive else (
+            o.death_year - o.birth_year if o.death_year >= 0 else o.age
+        )
+        form.addRow("年龄:", QLabel(str(age_now)))
+        life = f"{o.birth_year}—{o.death_year}" if o.death_year >= 0 else f"{o.birth_year}—"
+        form.addRow("生卒:", QLabel(life))
+        if o.is_alive and not o.retired and getattr(o, "awaiting_court", False):
+            status = "候擢京朝（征诣阙下）"
+        elif o.is_alive and not o.retired:
+            status = "在任"
+        elif o.is_alive and o.retired:
+            status = "去职闲居"
+        else:
+            status = "已故"
+        form.addRow("状态:", QLabel(status))
+        form.addRow("能力:", QLabel(str(o.ability)))
+        form.addRow("政绩:", QLabel(str(o.merit)))
+        form.addRow("仕途年数:", QLabel(str(max(0, (o.death_year if o.death_year >= 0 else self.year) - o.entry_year))))
+        if o.shihao:
+            form.addRow("谥号:", QLabel(o.shihao))
+        layout.addLayout(form)
+
+        career_section = QLabel("仕途履历")
+        career_section.setObjectName("section_label")
+        layout.addWidget(career_section)
+
+        career = []
+        ids = getattr(o, "person_ids", {o.id})
+        for key, recs in self.local_post_history.items():
+            for rec in recs:
+                if rec.get("mid") in ids:
+                    career.append((key, rec))
+        # 并入朝堂履历：按身份账（含历次贬谪/升迁）反查
+        hist_all = getattr(self, "post_history", None) or {}
+        for post in ALL_POSTS:
+            for rec in hist_all.get(post) or []:
+                if rec.get("mid") in ids:
+                    career.append(((None, post, None), rec))
+        career.sort(key=lambda x: x[1]["start_year"])
+
+        table = QTableWidget()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnCount(5)
+        table.setHorizontalHeaderLabels(["省份", "官职", "能力", "任期", "去向"])
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setRowCount(0)
+        for i, (key, rec) in enumerate(career):
+            prov, post, _ = key
+            table.insertRow(i)
+            table.setItem(i, 0, QTableWidgetItem(prov or "朝廷"))
+            if prov is None:
+                post_txt = post_display(post)
+            else:
+                post_txt = post_with_seat(post, rec.get("seat", ""))
+            table.setItem(i, 1, QTableWidgetItem(post_txt))
+            table.setItem(i, 2, QTableWidgetItem(str(rec.get("ability", ""))))
+            table.setItem(
+                i, 3,
+                QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
+            )
+            exit_txt = LOCAL_EXIT_LABELS.get(rec.get("exit") or "", rec.get("exit") or "") or "在任"
+            table.setItem(i, 4, QTableWidgetItem(exit_txt))
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
+
+    def update_military_ui(self):
+        from dynasty.mixins.court import format_term_years
+        from dynasty.mixins.military import (
+            MILITARY_EXIT_LABELS, military_post_display, military_seat_keys,
+        )
+
+        # 武臣花名册：都督在前、总兵在后
+        self.military_table.setRowCount(0)
+        row = 0
+        for key in military_seat_keys():
+            station, post, _ = key
+            w = self.get_military_post_official(station, post, 0)
+            self.military_table.insertRow(row)
+            post_item = QTableWidgetItem(military_post_display(station, post))
+            post_item.setData(Qt.UserRole, key)
+            self.military_table.setItem(row, 0, post_item)
+            if w is None:
+                self.military_table.setItem(row, 1, QTableWidgetItem("（虚位）"))
+                for c in range(2, 7):
+                    self.military_table.setItem(row, c, QTableWidgetItem("—"))
+            else:
+                name_item = QTableWidgetItem(w.name)
+                name_item.setData(Qt.UserRole, w.id)
+                name_item.setToolTip("点击姓名查看详情")
+                self.military_table.setItem(row, 1, name_item)
+                self.military_table.setItem(row, 2, QTableWidgetItem(str(w.age)))
+                self.military_table.setItem(row, 3, QTableWidgetItem(str(w.ability)))
+                self.military_table.setItem(row, 4, QTableWidgetItem(str(max(0, self.year - w.post_since_year))))
+                self.military_table.setItem(row, 5, QTableWidgetItem(str(max(0, self.year - w.entry_year))))
+                merit_txt = str(w.merit)
+                if w.merit > 0:
+                    merit_txt = "+" + merit_txt
+                self.military_table.setItem(row, 6, QTableWidgetItem(merit_txt))
+            row += 1
+
+    def on_military_table_clicked(self, row, column):
+        # 点姓名 → 武臣详情；点职位等其它列 → 该席历任名录
+        if column == 1:
+            name_item = self.military_table.item(row, 1)
+            if name_item:
+                wid = name_item.data(Qt.UserRole)
+                if wid is not None:
+                    self.show_military_detail_dialog(int(wid))
+                    return
+        post_item = self.military_table.item(row, 0)
+        if not post_item:
+            return
+        key = post_item.data(Qt.UserRole)
+        if key:
+            self.show_military_seat_history_dialog(key)
+
+    def show_military_detail_dialog(self, wid):
+        """弹出武臣个人详情：履历、武略、军功、去向等。"""
+        from dynasty.mixins.court import format_term_years
+        from dynasty.mixins.military import (
+            MILITARY_EXIT_LABELS, MILITARY_POST_PINJI, military_post_display,
+        )
+
+        w = self.get_military_by_id(wid)
+        if w is None:
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"武臣 · {w.name}")
+        dialog.resize(560, 500)
+        layout = QVBoxLayout()
+
+        section = QLabel("武臣详情")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
+
+        form = QFormLayout()
+        form.addRow("姓名:", QLabel(w.name))
+        form.addRow("职位:", QLabel(military_post_display(w.station, w.post)))
+        form.addRow("品级:", QLabel(MILITARY_POST_PINJI.get(w.post, "—")))
+        if getattr(w, "jiaxian", ""):
+            form.addRow("加衔:", QLabel(w.jiaxian))
+        if getattr(w, "zengguan", ""):
+            form.addRow("赠官:", QLabel(w.zengguan))
+        age_now = self.year - w.birth_year if w.is_alive else (
+            w.death_year - w.birth_year if w.death_year >= 0 else w.age
+        )
+        form.addRow("年龄:", QLabel(str(age_now)))
+        life = f"{w.birth_year}—{w.death_year}" if w.death_year >= 0 else f"{w.birth_year}—"
+        form.addRow("生卒:", QLabel(life))
+        if w.is_alive and not w.retired:
+            status = "在任"
+        elif w.is_alive and w.retired:
+            status = "去职闲住"
+        else:
+            status = "已故"
+        form.addRow("状态:", QLabel(status))
+        form.addRow("武略:", QLabel(str(w.ability)))
+        merit_txt = str(w.merit)
+        if w.merit > 0:
+            merit_txt = "+" + merit_txt
+        form.addRow("军功:", QLabel(merit_txt))
+        form.addRow("行伍年数:", QLabel(str(max(0, (w.death_year if w.death_year >= 0 else self.year) - w.entry_year))))
+        if getattr(w, "disgraced", False):
+            form.addRow("名声:", QLabel("曾以罪去职"))
+        if w.shihao:
+            form.addRow("谥号:", QLabel(w.shihao))
+        layout.addLayout(form)
+
+        career_section = QLabel("军旅履历")
+        career_section.setObjectName("section_label")
+        layout.addWidget(career_section)
+
+        career = self.get_military_career(wid)
+        table = QTableWidget()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnCount(5)
+        table.setHorizontalHeaderLabels(["职位", "武略", "任期", "去向", "军功"])
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setRowCount(0)
+        for i, rec in enumerate(career):
+            table.insertRow(i)
+            table.setItem(
+                i, 0,
+                QTableWidgetItem(military_post_display(rec.get("station", ""), rec.get("post", ""))),
+            )
+            table.setItem(i, 1, QTableWidgetItem(str(rec.get("ability", ""))))
+            table.setItem(
+                i, 2,
+                QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
+            )
+            exit_txt = MILITARY_EXIT_LABELS.get(rec.get("exit") or "", rec.get("exit") or "") or "在任"
+            table.setItem(i, 3, QTableWidgetItem(exit_txt))
+            rec_merit = rec.get("merit", 0)
+            rec_merit_txt = ("+" + str(rec_merit)) if rec_merit > 0 else str(rec_merit)
+            table.setItem(i, 4, QTableWidgetItem(rec_merit_txt))
+        if career:
+            table.scrollToBottom()
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
+
+    def show_military_seat_history_dialog(self, key):
+        """弹出某武职席位的历任名录（姓名、武略、任期、去向、谥号）。"""
+        from dynasty.mixins.court import format_term_years
+        from dynasty.mixins.military import MILITARY_EXIT_LABELS, military_post_display
+
+        station, post, _ = key
+        history = self.military_post_history.get(key) or []
+        title_post = military_post_display(station, post)
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"历任 · {title_post}")
+        dialog.resize(640, 460)
+        layout = QVBoxLayout()
+
+        section = QLabel(f"历任 · {title_post}")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
+
+        holder = self.get_military_post_official(station, post, 0)
+        if holder is not None:
+            tenure = max(0, self.year - holder.post_since_year)
+            career = max(0, self.year - holder.entry_year)
+            holder_row = QHBoxLayout()
+            holder_row.setContentsMargins(0, 0, 0, 0)
+            holder_row.setSpacing(0)
+            holder_prefix = QLabel("现任：")
+            holder_row.addWidget(holder_prefix)
+            holder_btn = QPushButton(holder.name)
+            holder_btn.setFlat(True)
+            holder_btn.setCursor(Qt.PointingHandCursor)
+            holder_btn.setToolTip("点击姓名查看详情")
+            holder_btn.clicked.connect(
+                lambda _=False, wid=holder.id: self.show_military_detail_dialog(wid)
+            )
+            holder_row.addWidget(holder_btn)
+            holder_suffix = QLabel(
+                f"　·　武略 {holder.ability}　·　本任 {tenure} 年　·　行伍 {career} 年"
+            )
+            holder_row.addWidget(holder_suffix)
+            holder_row.addStretch(1)
+            layout.addLayout(holder_row)
+        else:
+            layout.addWidget(QLabel("现任：（虚位）"))
+
+        table = QTableWidget()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnCount(5)
+        table.setHorizontalHeaderLabels(["姓名", "武略", "任期", "去向", "谥号"])
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setRowCount(0)
+        for i, rec in enumerate(history):
+            table.insertRow(i)
+            name_item = QTableWidgetItem(rec["name"])
+            name_item.setData(Qt.UserRole, rec.get("mid"))
+            name_item.setToolTip("点击姓名查看详情")
+            table.setItem(i, 0, name_item)
+            table.setItem(i, 1, QTableWidgetItem(str(rec["ability"])))
+            table.setItem(
+                i, 2,
+                QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
+            )
+            exit_txt = MILITARY_EXIT_LABELS.get(rec["exit"], rec["exit"]) or "在任"
+            table.setItem(i, 3, QTableWidgetItem(exit_txt))
+            person = self.resolve_official_anywhere(rec.get("mid"))
+            shi = ""
+            if person is not None and not person.is_alive and person.shihao:
+                shi = person.shihao
+            table.setItem(i, 4, QTableWidgetItem(shi or "—"))
+        if history:
+            table.scrollToBottom()
+
+        def on_hist_clicked(row, column):
+            if column != 0:
+                return
+            item = table.item(row, 0)
+            if not item:
+                return
+            wid = item.data(Qt.UserRole)
+            if wid is not None:
+                self.show_military_detail_dialog(int(wid))
+
+        table.cellClicked.connect(on_hist_clicked)
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
+
+    # —— 科举 Tab ——
+
+    def update_exam_ui(self):
+        # 本科盛况信息条
+        latest = self.exam_sessions[-1] if self.exam_sessions else None
+        if latest is not None:
+            self.exam_latest_label.setText(latest["label"])
+            self.exam_chief_label.setText(latest["chief_txt"])
+            self.exam_zy_label.setText(latest["zhuangyuan"])
+            self.exam_total_label.setText(str(latest["total"]))
+        else:
+            self.exam_latest_label.setText("—")
+            self.exam_chief_label.setText("—")
+            self.exam_zy_label.setText("—")
+            self.exam_total_label.setText("—")
+
+        # 历科会试表
+        self.exam_table.setRowCount(0)
+        for i, sess in enumerate(self.exam_sessions):
+            self.exam_table.insertRow(i)
+            label_item = QTableWidgetItem(sess["label"])
+            label_item.setData(Qt.UserRole, sess["year"])
+            label_item.setToolTip("点击科份翻阅登科录")
+            self.exam_table.setItem(i, 0, label_item)
+            self.exam_table.setItem(i, 1, QTableWidgetItem(sess["time"]))
+            self.exam_table.setItem(i, 2, QTableWidgetItem(sess["chief_txt"]))
+            self.exam_table.setItem(i, 3, QTableWidgetItem(sess["zhuangyuan"]))
+            self.exam_table.setItem(i, 4, QTableWidgetItem(sess["bangyan"]))
+            self.exam_table.setItem(i, 5, QTableWidgetItem(sess["tanhua"]))
+            self.exam_table.setItem(i, 6, QTableWidgetItem(str(sess["total"])))
+            self.exam_table.setItem(i, 7, QTableWidgetItem(sess.get("note", "")))
+        if self.exam_sessions:
+            self.exam_table.scrollToBottom()
+
+        # 候铨进士表（在野待铨者；释褐与身后者见各科登科录）
+        self.scholar_table.setRowCount(0)
+        waiting = self.get_waiting_scholars()
+        waiting.sort(key=lambda s: (-s.exam_year, s.rank))
+        for i, s in enumerate(waiting):
+            self.scholar_table.insertRow(i)
+            name_item = QTableWidgetItem(s.name)
+            name_item.setData(Qt.UserRole, s.id)
+            name_item.setToolTip("点击姓名查看详情")
+            self.scholar_table.setItem(i, 0, name_item)
+            self.scholar_table.setItem(i, 1, QTableWidgetItem(str(s.age)))
+            self.scholar_table.setItem(i, 2, QTableWidgetItem(scholar_rank_display(s)))
+            self.scholar_table.setItem(i, 3, QTableWidgetItem(scholar_tier_display(s.tier)))
+            self.scholar_table.setItem(i, 4, QTableWidgetItem(s.origin))
+            self.scholar_table.setItem(i, 5, QTableWidgetItem(str(s.ability)))
+            self.scholar_table.setItem(i, 6, QTableWidgetItem(scholar_waiting_status_display(s)))
+
+    def on_exam_table_clicked(self, row, column):
+        item = self.exam_table.item(row, 0)
+        if not item:
+            return
+        year = item.data(Qt.UserRole)
+        if year is not None:
+            self.show_exam_session_dialog(int(year))
+
+    def show_exam_session_dialog(self, year):
+        """弹出某科登科录：三鼎甲与入录进士的名次、出身、籍贯、去向。"""
+        from dynasty.models import (
+            SCHOLAR_STATUS_AGED_OUT, SCHOLAR_STATUS_APPOINTED,
+            SCHOLAR_STATUS_DEAD,
+        )
+
+        session = None
+        for sess in self.exam_sessions:
+            if sess["year"] == year:
+                session = sess
+                break
+        if session is None:
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"登科录 · {session['label']}")
+        dialog.resize(680, 500)
+        layout = QVBoxLayout()
+
+        section = QLabel(
+            f"{session['label']}（{session['time']}）· 主考 {session['chief_txt']}"
+            f"　·　取士 {session['total']} 人"
+            + (f"　·　{session.get('note', '')}" if session.get("note") else "")
+        )
+        section.setObjectName("section_label")
+        section.setWordWrap(True)
+        layout.addWidget(section)
+
+        table = QTableWidget()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnCount(6)
+        table.setHorizontalHeaderLabels(["名次", "姓名", "等第", "籍贯", "才学", "去向"])
+        table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(28)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setRowCount(0)
+        for i, sid in enumerate(session["scholar_ids"]):
+            s = self.get_scholar_by_id(sid)
+            if s is None:
+                continue
+            table.insertRow(i)
+            table.setItem(i, 0, QTableWidgetItem(scholar_rank_display(s)))
+            name_item = QTableWidgetItem(s.name)
+            name_item.setData(Qt.UserRole, s.id)
+            name_item.setToolTip("点击姓名查看详情")
+            table.setItem(i, 1, name_item)
+            table.setItem(i, 2, QTableWidgetItem(scholar_tier_display(s.tier)))
+            table.setItem(i, 3, QTableWidgetItem(s.origin))
+            table.setItem(i, 4, QTableWidgetItem(str(s.ability)))
+            # 去向：候铨身份 / 释褐现任（跨系统反查） / 身后
+            dest = ""
+            if s.status == SCHOLAR_STATUS_APPOINTED:
+                person = self.resolve_official_anywhere(s.id)
+                if person is not None and person.id != s.id:
+                    post_txt = getattr(person, "post", "")
+                    prov = getattr(person, "province", "")
+                    suffix = "" if person.is_alive else "（已故）"
+                    dest = f"{s.appoint_note}，今{prov}{post_txt}{suffix}" if prov else \
+                        f"{s.appoint_note}，今{post_txt}{suffix}"
+                else:
+                    dest = s.appoint_note
+            elif s.status == SCHOLAR_STATUS_AGED_OUT:
+                dest = "老于候选"
+            elif s.status == SCHOLAR_STATUS_DEAD:
+                dest = f"卒（终年{s.death_year - s.birth_year}）"
+            else:
+                dest = f"{scholar_waiting_status_display(s)}（候铨）"
+            table.setItem(i, 5, QTableWidgetItem(dest))
+
+        def on_grad_clicked(row, column):
+            if column != 1:
+                return
+            item = table.item(row, 1)
+            if not item:
+                return
+            sid = item.data(Qt.UserRole)
+            if sid is not None:
+                self.show_scholar_detail_dialog(int(sid))
+
+        table.cellClicked.connect(on_grad_clicked)
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
+
+    def on_scholar_table_clicked(self, row, column):
+        item = self.scholar_table.item(row, 0)
+        if not item:
+            return
+        sid = item.data(Qt.UserRole)
+        if sid is not None:
+            self.show_scholar_detail_dialog(int(sid))
+
+    def show_scholar_detail_dialog(self, sid):
+        """弹出进士详情：科第、才学与去向；已释褐者径直跳转官员详情。"""
+        from dynasty.models import (
+            SCHOLAR_STATUS_AGED_OUT, SCHOLAR_STATUS_APPOINTED,
+            SCHOLAR_STATUS_DEAD, SCHOLAR_STATUS_WAITING,
+        )
+
+        s = self.get_scholar_by_id(sid)
+        if s is None:
+            return
+        # 释褐者：跨系统反查其现任官员对象，跳转对应详情弹窗
+        if s.status == SCHOLAR_STATUS_APPOINTED:
+            person = self.resolve_official_anywhere(s.id)
+            if person is not None and person.id != s.id:
+                if getattr(person, "is_military", False):
+                    self.show_military_detail_dialog(person.id)
+                elif hasattr(person, "province"):
+                    self.show_local_official_detail_dialog(person.id)
+                else:
+                    self.show_minister_detail_dialog(person.id)
+                return
+
+        label = None
+        for sess in self.exam_sessions:
+            if sess["year"] == s.exam_year:
+                label = sess
+                break
+        exam_label = label["label"] if label is not None else ""
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"进士 · {s.name}")
+        dialog.resize(420, 380)
+        layout = QVBoxLayout()
+
+        section = QLabel("进士详情")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
+
+        form = QFormLayout()
+        form.addRow("姓名:", QLabel(s.name))
+        form.addRow("科份:", QLabel(f"{exam_label}（{s.exam_year} 年开科）" if exam_label else str(s.exam_year)))
+        form.addRow("名次:", QLabel(scholar_rank_display(s)))
+        form.addRow("等第:", QLabel(scholar_tier_display(s.tier)))
+        form.addRow("籍贯:", QLabel(s.origin))
+        age_now = self.year - s.birth_year if s.is_alive else (
+            s.death_year - s.birth_year if s.death_year >= 0 else s.age
+        )
+        form.addRow("年龄:", QLabel(str(age_now)))
+        life = f"{s.birth_year}—{s.death_year}" if s.death_year >= 0 else f"{s.birth_year}—"
+        form.addRow("生卒:", QLabel(life))
+        form.addRow("才学:", QLabel(str(s.ability)))
+        status_map = {
+            SCHOLAR_STATUS_WAITING: f"{scholar_waiting_status_display(s)}（待铨选）",
+            SCHOLAR_STATUS_APPOINTED: s.appoint_note or "已释褐授官",
+            SCHOLAR_STATUS_AGED_OUT: "老于候选，以教职终",
+            SCHOLAR_STATUS_DEAD: "未仕而卒",
+        }
+        form.addRow("状态:", QLabel(status_map.get(s.status, s.status)))
+        layout.addLayout(form)
+        layout.addStretch(1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
 
     def update_court_ui(self):
         from dynasty.mixins.court import EXIT_LABELS, format_term_years
@@ -370,7 +1172,7 @@ class DynastyApp(
             self.court_table.setItem(i, 0, post_item)
             if m is None:
                 self.court_table.setItem(i, 1, QTableWidgetItem("（虚位）"))
-                for col in (2, 3, 4, 5):
+                for col in (2, 3, 4, 5, 6):
                     self.court_table.setItem(i, col, QTableWidgetItem("—"))
                 continue
             name_item = QTableWidgetItem(m.name)
@@ -381,6 +1183,9 @@ class DynastyApp(
             self.court_table.setItem(i, 3, QTableWidgetItem(str(m.ability)))
             self.court_table.setItem(i, 4, QTableWidgetItem(str(max(0, self.year - m.post_since_year))))
             self.court_table.setItem(i, 5, QTableWidgetItem(str(max(0, self.year - m.entry_year))))
+            merit = getattr(m, "merit", 0)
+            merit_txt = ("+" + str(merit)) if merit > 0 else str(merit)
+            self.court_table.setItem(i, 6, QTableWidgetItem(merit_txt))
 
         self.shoufu_table.setRowCount(0)
         for i, rec in enumerate(self.shoufu_history):
@@ -394,12 +1199,127 @@ class DynastyApp(
                 i, 2, QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year))
             )
             exit_txt = EXIT_LABELS.get(rec["exit"], rec["exit"]) or "在任"
-            m = self.get_minister_by_id(rec.get("mid"))
-            if m is not None and not m.is_alive and m.shihao:
-                exit_txt += f"，谥{m.shihao}"
+            person = self.resolve_official_anywhere(rec.get("mid"))
+            if person is not None and not person.is_alive and person.shihao:
+                exit_txt += f"，谥{person.shihao}"
             self.shoufu_table.setItem(i, 3, QTableWidgetItem(exit_txt))
         if self.shoufu_history:
             self.shoufu_table.scrollToBottom()
+
+    def update_eunuch_ui(self):
+        from dynasty.mixins.eunuch import EUNUCH_POSTS, eunuch_post_display
+
+        self.eunuch_table.setRowCount(0)
+        for i, post in enumerate(EUNUCH_POSTS):
+            e = self.get_eunuch_post_holder(post)
+            self.eunuch_table.insertRow(i)
+            self.eunuch_table.setItem(i, 0, QTableWidgetItem(eunuch_post_display(post)))
+            if e is None:
+                self.eunuch_table.setItem(i, 1, QTableWidgetItem("（虚位）"))
+                for c in range(2, 7):
+                    self.eunuch_table.setItem(i, c, QTableWidgetItem("—"))
+                continue
+            name_item = QTableWidgetItem(e.name)
+            name_item.setData(Qt.UserRole, e.id)
+            name_item.setToolTip("点击姓名查看详情")
+            self.eunuch_table.setItem(i, 1, name_item)
+            self.eunuch_table.setItem(i, 2, QTableWidgetItem(str(e.age)))
+            self.eunuch_table.setItem(i, 3, QTableWidgetItem(str(e.ability)))
+            self.eunuch_table.setItem(i, 4, QTableWidgetItem(str(max(0, self.year - e.post_since_year))))
+            self.eunuch_table.setItem(i, 5, QTableWidgetItem(str(max(0, self.year - e.entry_year))))
+            merit_txt = str(e.merit)
+            if e.merit > 0:
+                merit_txt = "+" + merit_txt
+            self.eunuch_table.setItem(i, 6, QTableWidgetItem(merit_txt))
+
+    def on_eunuch_table_clicked(self, row, column):
+        if column != 1:
+            return
+        name_item = self.eunuch_table.item(row, 1)
+        if not name_item:
+            return
+        eid = name_item.data(Qt.UserRole)
+        if eid is not None:
+            self.show_eunuch_detail_dialog(int(eid))
+
+    def show_eunuch_detail_dialog(self, eid):
+        """弹出内臣个人详情：职任、干才、贤否、去向等（内臣无谥）。"""
+        from dynasty.mixins.court import format_term_years
+        from dynasty.mixins.eunuch import EUNUCH_EXIT_LABELS, eunuch_post_display
+
+        e = self.get_eunuch_by_id(eid)
+        if e is None:
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"内臣 · {e.name}")
+        dialog.resize(520, 420)
+        layout = QVBoxLayout()
+
+        section = QLabel("内臣详情")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
+
+        form = QFormLayout()
+        form.addRow("姓名:", QLabel(e.name))
+        form.addRow("职任:", QLabel(eunuch_post_display(e.post)))
+        age_now = self.year - e.birth_year if e.is_alive else (
+            e.death_year - e.birth_year if e.death_year >= 0 else e.age
+        )
+        form.addRow("年龄:", QLabel(str(age_now)))
+        life = f"{e.birth_year}—{e.death_year}" if e.death_year >= 0 else f"{e.birth_year}—"
+        form.addRow("生卒:", QLabel(life))
+        if e.is_alive and not e.retired:
+            status = "在任"
+        elif e.is_alive and e.retired:
+            status = "退闲"
+        else:
+            status = "已故"
+        form.addRow("状态:", QLabel(status))
+        form.addRow("干才:", QLabel(str(e.ability)))
+        merit_txt = str(e.merit)
+        if e.merit > 0:
+            merit_txt = "+" + merit_txt
+        form.addRow("贤否:", QLabel(merit_txt))
+        form.addRow("入宫年数:", QLabel(str(max(0, (e.death_year if e.death_year >= 0 else self.year) - e.entry_year))))
+        if e.quanhuan:
+            form.addRow("权柄:", QLabel("曾批红专擅"))
+        if getattr(e, "disgraced", False):
+            form.addRow("名声:", QLabel("曾以罪去职"))
+        layout.addLayout(form)
+
+        career_section = QLabel("内廷履历")
+        career_section.setObjectName("section_label")
+        layout.addWidget(career_section)
+
+        career = self.get_eunuch_career(eid)
+        table = QTableWidget()
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setColumnCount(4)
+        table.setHorizontalHeaderLabels(["职任", "干才", "任期", "去向"])
+        table.verticalHeader().setVisible(False)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table.setRowCount(0)
+        for i, rec in enumerate(career):
+            table.insertRow(i)
+            table.setItem(i, 0, QTableWidgetItem(eunuch_post_display(rec.get("post", ""))))
+            table.setItem(i, 1, QTableWidgetItem(str(rec.get("ability", ""))))
+            table.setItem(
+                i, 2,
+                QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
+            )
+            exit_txt = EUNUCH_EXIT_LABELS.get(rec.get("exit") or "", rec.get("exit") or "") or "在任"
+            table.setItem(i, 3, QTableWidgetItem(exit_txt))
+        if career:
+            table.scrollToBottom()
+        layout.addWidget(table, 1)
+
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+        dialog.setLayout(layout)
+        dialog.exec()
 
     def on_court_table_clicked(self, row, column):
         # 点姓名 → 官员详情；点职位等其它列 → 该职历任名录
@@ -428,23 +1348,37 @@ class DynastyApp(
 
     def show_minister_detail_dialog(self, mid):
         """弹出朝臣个人详情：履历、材具、去向等。"""
-        from dynasty.mixins.court import EXIT_LABELS, format_term_years, post_display
+        from dynasty.mixins.court import (
+            EXIT_LABELS, POST_PINJI, format_term_years, post_display,
+        )
+        from dynasty.mixins.local_gov import LOCAL_EXIT_LABELS
 
-        m = self.get_minister_by_id(mid)
-        if m is None:
+        person = self.resolve_official_anywhere(mid)
+        if person is None:
             return
+        # 该人现为武官（不应发生，武官不与文官互转，防误弹）：改弹武臣详情
+        if getattr(person, "is_military", False):
+            self.show_military_detail_dialog(person.id)
+            return
+        # 该人当前已在地方为地方官（贬谪后）：改弹地方官详情
+        if hasattr(person, "province"):
+            self.show_local_official_detail_dialog(person.id)
+            return
+        m = person
 
         dialog = QDialog(self)
         dialog.setWindowTitle(f"朝臣 · {m.name}")
         dialog.resize(560, 520)
         layout = QVBoxLayout()
 
-        section = QLabel("— 朝 臣 详 情 —")
+        section = QLabel("朝臣详情")
         section.setObjectName("section_label")
         layout.addWidget(section)
 
         form = QFormLayout()
         form.addRow("姓名:", QLabel(m.name))
+        if getattr(m, "exam_origin", ""):
+            form.addRow("出身:", QLabel(m.exam_origin))
         age_now = self.year - m.birth_year if m.is_alive else (
             m.death_year - m.birth_year if m.death_year >= 0 else m.age
         )
@@ -461,16 +1395,31 @@ class DynastyApp(
         else:
             status = "已故"
         form.addRow("状态:", QLabel(status))
+        post_label = post_display(m.post) if m.post else "—"
+        if getattr(m, "dianGe", ""):
+            post_label = f"{m.dianGe}大学士（{post_label}）" if post_label != "群辅" \
+                else f"{m.dianGe}大学士（内阁群辅）"
+        form.addRow("现任/末任:", QLabel(post_label))
+        form.addRow("品级:", QLabel(POST_PINJI.get(m.post, "—")))
+        if getattr(m, "jiaxian", ""):
+            form.addRow("加衔:", QLabel(m.jiaxian))
+        if getattr(m, "zengguan", ""):
+            form.addRow("赠官:", QLabel(m.zengguan))
         form.addRow("能力:", QLabel(str(m.ability)))
-        form.addRow("现任/末任:", QLabel(post_display(m.post) if m.post else "—"))
+        merit_txt = str(m.merit)
+        if m.merit > 0:
+            merit_txt = "+" + merit_txt
+        form.addRow("政绩:", QLabel(merit_txt))
         form.addRow("仕途年数:", QLabel(str(max(0, (m.death_year if m.death_year >= 0 else self.year) - m.entry_year))))
         if m.quanchen:
             form.addRow("权柄:", QLabel("曾威权震主"))
+        if getattr(m, "disgraced", False):
+            form.addRow("名声:", QLabel("曾以罪去职"))
         if m.shihao:
             form.addRow("谥号:", QLabel(m.shihao))
         layout.addLayout(form)
 
-        career_section = QLabel("— 仕 途 履 历 —")
+        career_section = QLabel("仕途履历")
         career_section.setObjectName("section_label")
         layout.addWidget(career_section)
 
@@ -490,7 +1439,9 @@ class DynastyApp(
                 i, 2,
                 QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
             )
-            exit_txt = EXIT_LABELS.get(rec.get("exit") or "", rec.get("exit") or "") or "在任"
+            exit_txt = (EXIT_LABELS.get(rec.get("exit") or "", "")
+                        or LOCAL_EXIT_LABELS.get(rec.get("exit") or "", "")
+                        or rec.get("exit") or "在任")
             table.setItem(i, 3, QTableWidgetItem(exit_txt))
         if career:
             table.scrollToBottom()
@@ -519,7 +1470,7 @@ class DynastyApp(
         dialog.resize(640, 480)
         layout = QVBoxLayout()
 
-        section = QLabel(f"— 历 任 {title_post} —")
+        section = QLabel(f"历任 · {title_post}")
         section.setObjectName("section_label")
         layout.addWidget(section)
 
@@ -527,13 +1478,29 @@ class DynastyApp(
         if holder is not None:
             tenure = max(0, self.year - holder.post_since_year)
             career = max(0, self.year - holder.entry_year)
-            hint = QLabel(
-                f"现任：{holder.name}　·　能力 {holder.ability}　·　"
-                f"本任 {tenure} 年　·　仕途 {career} 年　（点击姓名可看详情）"
+            holder_row = QHBoxLayout()
+            holder_row.setContentsMargins(0, 0, 0, 0)
+            holder_row.setSpacing(0)
+
+            holder_prefix = QLabel("现任：")
+            holder_row.addWidget(holder_prefix)
+
+            holder_btn = QPushButton(holder.name)
+            holder_btn.setFlat(True)
+            holder_btn.setCursor(Qt.PointingHandCursor)
+            holder_btn.setToolTip("点击姓名查看详情")
+            holder_btn.clicked.connect(lambda _=False, mid=holder.id: self.show_minister_detail_dialog(mid))
+            holder_row.addWidget(holder_btn)
+
+            holder_suffix = QLabel(
+                f"　·　能力 {holder.ability}　·　本任 {tenure} 年　·　仕途 {career} 年"
             )
+            holder_row.addWidget(holder_suffix)
+            holder_row.addStretch(1)
+            layout.addLayout(holder_row)
         else:
             hint = QLabel("现任：（虚位）")
-        layout.addWidget(hint)
+            layout.addWidget(hint)
 
         table = QTableWidget()
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -555,10 +1522,10 @@ class DynastyApp(
             )
             exit_txt = EXIT_LABELS.get(rec["exit"], rec["exit"]) or "在任"
             table.setItem(i, 3, QTableWidgetItem(exit_txt))
-            m = self.get_minister_by_id(rec.get("mid"))
+            person = self.resolve_official_anywhere(rec.get("mid"))
             shi = ""
-            if m is not None and not m.is_alive and m.shihao:
-                shi = m.shihao
+            if person is not None and not person.is_alive and person.shihao:
+                shi = person.shihao
             table.setItem(i, 4, QTableWidgetItem(shi or "—"))
         if history:
             table.scrollToBottom()
@@ -700,7 +1667,7 @@ class DynastyApp(
                     tip += f"　在世 {fief['alive_count']}/{fief['total_count']}"
                     item.setToolTip(tip)
                 if col == 3 and fief["extinct"]:
-                    item.setForeground(Qt.GlobalColor.darkRed)
+                    item.setForeground(QColor("#8f2f22"))
                 self.fief_table.setItem(i, col, item)
         # 若当前选中的封国仍在，刷新右侧世系；否则清空
         if hasattr(self, "_selected_fief_name") and self._selected_fief_name:
@@ -891,7 +1858,7 @@ class DynastyApp(
         layout = QVBoxLayout()
 
         # —— 基本信息 ——
-        info_section = QLabel("— 人 物 详 情 —")
+        info_section = QLabel("人物详情")
         info_section.setObjectName("section_label")
         layout.addWidget(info_section)
 
@@ -925,7 +1892,7 @@ class DynastyApp(
         layout.addLayout(form)
 
         # —— 家族树（图示：中心 ±2 代，可展开 / 全屏）——
-        tree_section = QLabel("— 家 族 树（男系）—")
+        tree_section = QLabel("家族树（男系）")
         tree_section.setObjectName("section_label")
         layout.addWidget(tree_section)
 
@@ -976,69 +1943,124 @@ class DynastyApp(
 
         self.end_game_dialog.exec()
 
+    def make_stat_block(self, caption, value_label):
+        """数据条单元：小字注释在上，墨字数值在下。"""
+        block = QVBoxLayout()
+        block.setSpacing(2)
+        cap = QLabel(caption)
+        cap.setObjectName("stat_caption")
+        cap.setAlignment(Qt.AlignCenter)
+        value_label.setObjectName("stat_value")
+        value_label.setAlignment(Qt.AlignCenter)
+        block.addWidget(cap)
+        block.addWidget(value_label)
+        return block
+
+    def make_stat_vline(self):
+        line = QFrame()
+        line.setObjectName("stat_vline")
+        line.setFrameShape(QFrame.NoFrame)
+        line.setFixedSize(1, 30)
+        return line
+
+    def make_section(self, title, hint=None):
+        """节标题行：朱钉一粒，右侧可附淡字提示。"""
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        section = QLabel(title)
+        section.setObjectName("section_label")
+        row.addWidget(section)
+        if hint:
+            h = QLabel(hint)
+            h.setObjectName("hint_label")
+            row.addWidget(h, 0, Qt.AlignBottom)
+        row.addStretch(1)
+        return row
+
     def setup_main_game_screen(self):
-        layout = QVBoxLayout()
+        layout = QVBoxLayout(self.main_game_screen)
+        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setSpacing(8)
 
-
-
+        # 朝代年号匾额：全局页头，墨漆描金
+        self.reign_banner = QLabel("　")
+        self.reign_banner.setObjectName("reign_banner")
+        layout.addWidget(self.reign_banner)
 
         self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
 
-        # Tab 1: 主界面 (Main Interface)
+        # Tab 1: 天下（主界面）
         self.tab1 = QWidget()
-        tab1_layout = QVBoxLayout()
-        tab1_layout.setContentsMargins(16, 12, 16, 12)
+        tab1_layout = QVBoxLayout(self.tab1)
+        tab1_layout.setContentsMargins(18, 14, 18, 12)
+        tab1_layout.setSpacing(10)
 
-        # 朝代年号匾额
-        self.reign_banner = QLabel("　　")
-        self.reign_banner.setObjectName("reign_banner")
-        tab1_layout.addWidget(self.reign_banner)
+        # 要政数据条
+        stat_strip = QFrame()
+        stat_strip.setObjectName("stat_strip")
+        strip_layout = QHBoxLayout(stat_strip)
+        strip_layout.setContentsMargins(18, 12, 18, 12)
+        strip_layout.setSpacing(18)
 
-        self.basic_info_form = QFormLayout()
         self.dynasty_label = QLabel()
         self.emperor_label = QLabel()
         self.year_number_label = QLabel()
         self.jinian_label = QLabel()
         self.dynasty_st_label = QLabel()
         self.emperor_hp_label = QLabel()
+        for i, (caption, label) in enumerate((
+            ("国号", self.dynasty_label),
+            ("今上", self.emperor_label),
+            ("年号", self.year_number_label),
+            ("纪年", self.jinian_label),
+            ("国势", self.dynasty_st_label),
+            ("天寿", self.emperor_hp_label),
+        )):
+            if i:
+                strip_layout.addWidget(self.make_stat_vline())
+            # 国势取值是长短语，给双倍弹性防挤压
+            strip_layout.addLayout(self.make_stat_block(caption, label), 2 if caption == "国势" else 1)
+        tab1_layout.addWidget(stat_strip)
 
-        self.basic_info_form.addRow("朝代:", self.dynasty_label)
-        self.basic_info_form.addRow("皇帝:", self.emperor_label)
-        self.basic_info_form.addRow("年号:", self.year_number_label)
-        self.basic_info_form.addRow("纪年:", self.jinian_label)
-        self.basic_info_form.addRow("国势:", self.dynasty_st_label)
-        self.basic_info_form.addRow("天寿:", self.emperor_hp_label)
-
-        tab1_layout.addLayout(self.basic_info_form)
-
-        # Event Table
-        event_section = QLabel("— 天 下 纪 事 —")
-        event_section.setObjectName("section_label")
-        tab1_layout.addWidget(event_section)
+        # 天下纪事
+        tab1_layout.addLayout(self.make_section("天下纪事", "最新五十条"))
         self.event_table = QTableWidget()
         self.event_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.event_table.setColumnCount(3)
         self.event_table.setHorizontalHeaderLabels(["时间", "皇帝", "事件"])
         self.event_table.verticalHeader().setVisible(False)
+        self.event_table.verticalHeader().setDefaultSectionSize(30)
         self.event_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        tab1_layout.addWidget(self.event_table)
+        self.event_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
+        self.event_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
+        self.event_table.setColumnWidth(0, 110)
+        self.event_table.setColumnWidth(1, 150)
+        tab1_layout.addWidget(self.event_table, 1)
 
-        # Sliders
-        sliders_layout = QFormLayout()
+        # 施政取舍：勤政 ↔ 声色
+        sliders_layout = QHBoxLayout()
+        sliders_layout.setSpacing(26)
         self.hardworking_slider = QSlider(Qt.Horizontal)
         self.hardworking_slider.setRange(0, 100)
         self.hardworking_slider.setValue(50)
-        sliders_layout.addRow("勤政爱民:", self.hardworking_slider)
-
         self.amuse_slider = QSlider(Qt.Horizontal)
         self.amuse_slider.setRange(0, 100)
         self.amuse_slider.setValue(50)
-        sliders_layout.addRow("声色犬马:", self.amuse_slider)
-
+        for caption, slider in (("勤政爱民", self.hardworking_slider), ("声色犬马", self.amuse_slider)):
+            group = QVBoxLayout()
+            group.setSpacing(4)
+            cap = QLabel(caption)
+            cap.setObjectName("stat_caption")
+            group.addWidget(cap)
+            group.addWidget(slider)
+            sliders_layout.addLayout(group, 1)
         tab1_layout.addLayout(sliders_layout)
 
         btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
         self.auto_run_btn = QPushButton("自动运行")
+        self.auto_run_btn.setObjectName("primary_btn")
         btn_layout.addWidget(self.auto_run_btn)
         self.export_prompt_btn = QPushButton("一键导出国史提示词")
         btn_layout.addWidget(self.export_prompt_btn)
@@ -1046,6 +2068,7 @@ class DynastyApp(
         self.restart_btn = QPushButton("重新开始")
         self.restart_btn.hide()
         btn_layout.addWidget(self.restart_btn)
+        btn_layout.addStretch(1)
         tab1_layout.addLayout(btn_layout)
 
         # Connect Signals for Tab 1
@@ -1056,70 +2079,108 @@ class DynastyApp(
         self.restart_btn.clicked.connect(self.dio2)
         self.tab1.setLayout(tab1_layout)
 
-        # Tab 2: 皇帝信息 (Emperor Info)
+        # Tab 2: 今上（皇帝信息）
         self.tab2 = QWidget()
-        tab2_layout = QVBoxLayout()
+        tab2_layout = QVBoxLayout(self.tab2)
+        tab2_layout.setContentsMargins(18, 14, 18, 14)
+        tab2_layout.setSpacing(10)
 
-        self.emp_info_form = QFormLayout()
+        hero_card = QFrame()
+        hero_card.setObjectName("stat_strip")
+        hero_layout = QHBoxLayout(hero_card)
+        hero_layout.setContentsMargins(26, 20, 26, 20)
+        hero_layout.setSpacing(24)
+
+        name_block = QVBoxLayout()
+        name_block.setSpacing(4)
+        name_cap = QLabel("今 上")
+        name_cap.setObjectName("hero_caption")
         self.emp_name_label = QLabel()
+        self.emp_name_label.setObjectName("hero_value")
+        name_block.addWidget(name_cap)
+        name_block.addWidget(self.emp_name_label)
+        name_block.addStretch(1)
+        hero_layout.addLayout(name_block, 2)
+        hero_layout.addWidget(self.make_stat_vline())
+
+        info_grid = QGridLayout()
+        info_grid.setHorizontalSpacing(22)
+        info_grid.setVerticalSpacing(10)
+        self.emp_zunhao_label = QLabel()
+        self.emp_zunhao_label.setObjectName("stat_value")
+        self.emp_zunhao_label.setWordWrap(True)
+        self.emp_zunhao_label.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         self.emp_age_label = QLabel()
         self.emp_hp_label = QLabel()
         self.emp_ab_label = QLabel()
-        self.emp_zunhao_label = QLabel()
-
-        self.emp_info_form.addRow("姓名:", self.emp_name_label)
-        self.emp_info_form.addRow("尊号:", self.emp_zunhao_label)
-        self.emp_info_form.addRow("年龄:", self.emp_age_label)
-        self.emp_info_form.addRow("天寿:", self.emp_hp_label)
-        self.emp_info_form.addRow("治国手腕:", self.emp_ab_label)
-
-        tab2_layout.addLayout(self.emp_info_form)
+        zunhao_cap = QLabel("尊号")
+        zunhao_cap.setObjectName("stat_caption")
+        info_grid.addWidget(zunhao_cap, 0, 0)
+        info_grid.addWidget(self.emp_zunhao_label, 0, 1, 1, 3)
+        for col, (caption, label) in enumerate((
+            ("年龄", self.emp_age_label),
+            ("天寿", self.emp_hp_label),
+            ("治国手腕", self.emp_ab_label),
+        )):
+            cap = QLabel(caption)
+            cap.setObjectName("stat_caption")
+            label.setObjectName("stat_value")
+            info_grid.addWidget(cap, 1, col * 2)
+            info_grid.addWidget(label, 1, col * 2 + 1)
+        hero_layout.addLayout(info_grid, 5)
+        tab2_layout.addWidget(hero_card)
+        tab2_layout.addStretch(1)
         self.tab2.setLayout(tab2_layout)
 
-        # Tab 3: 王朝信息 (Dynasty Info)
+        # Tab 3: 国祚（王朝信息）
         self.tab3 = QWidget()
-        tab3_layout = QVBoxLayout()
-        tab3_layout.setContentsMargins(16, 12, 16, 12)
+        tab3_layout = QVBoxLayout(self.tab3)
+        tab3_layout.setContentsMargins(18, 14, 18, 12)
+        tab3_layout.setSpacing(10)
 
-        self.dyn_info_form = QFormLayout()
+        dyn_strip = QFrame()
+        dyn_strip.setObjectName("stat_strip")
+        dyn_strip_layout = QHBoxLayout(dyn_strip)
+        dyn_strip_layout.setContentsMargins(18, 12, 18, 12)
+        dyn_strip_layout.setSpacing(18)
         self.dyn_name_label = QLabel()
         self.dyn_age_label = QLabel()
         self.dyn_st_label = QLabel()
+        for i, (caption, label) in enumerate((
+            ("国号", self.dyn_name_label),
+            ("国祚", self.dyn_age_label),
+            ("天下大势", self.dyn_st_label),
+        )):
+            if i:
+                dyn_strip_layout.addWidget(self.make_stat_vline())
+            dyn_strip_layout.addLayout(self.make_stat_block(caption, label), 1)
+        tab3_layout.addWidget(dyn_strip)
 
-        self.dyn_info_form.addRow("朝代:", self.dyn_name_label)
-        self.dyn_info_form.addRow("王朝国祚:", self.dyn_age_label)
-        self.dyn_info_form.addRow("天下大势:", self.dyn_st_label)
-
-        tab3_layout.addLayout(self.dyn_info_form)
-
+        fortune_btn_row = QHBoxLayout()
         self.fortune_chart_btn = QPushButton("查看国运图")
         self.fortune_chart_btn.clicked.connect(self.show_fortune_chart_dialog)
-        fortune_btn_row = QHBoxLayout()
         fortune_btn_row.addWidget(self.fortune_chart_btn)
         fortune_btn_row.addStretch(1)
         tab3_layout.addLayout(fortune_btn_row)
 
+        tab3_layout.addLayout(self.make_section("历代帝王", "点击庙号谥号可翻阅史册"))
         self.emperor_list_table = QTableWidget()
         self.emperor_list_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.emperor_list_table.setColumnCount(9)
         self.emperor_list_table.setHorizontalHeaderLabels(["序号", "庙号", "谥号", "姓名", "年龄", "年号", "纪年", "治国手腕", "史书评价"])
         self.emperor_list_table.verticalHeader().setVisible(False)
-        emp_section = QLabel("— 历 代 帝 王 —")
-        emp_section.setObjectName("section_label")
-        tab3_layout.addWidget(emp_section)
-        tab3_layout.addWidget(self.emperor_list_table)
+        self.emperor_list_table.verticalHeader().setDefaultSectionSize(30)
+        tab3_layout.addWidget(self.emperor_list_table, 1)
 
         self.tab3.setLayout(tab3_layout)
 
-        # Tab 4: 皇室宗亲 (Royal Family Info)
+        # Tab 4: 宗亲（皇室宗亲）
         self.tab4 = QWidget()
-        tab4_layout = QVBoxLayout()
-        tab4_layout.setContentsMargins(16, 12, 16, 12)
+        tab4_layout = QVBoxLayout(self.tab4)
+        tab4_layout.setContentsMargins(18, 14, 18, 12)
+        tab4_layout.setSpacing(8)
 
-        # 显眼的皇室宗亲树状图（按国别分组）
-        tree_section = QLabel("— 皇 室 宗 亲 世 系 —（单击人名查看详情）")
-        tree_section.setObjectName("section_label")
-        tab4_layout.addWidget(tree_section)
+        tab4_layout.addLayout(self.make_section("皇室宗亲世系", "单击人名查看详情"))
         self.family_tree_widget = QTreeWidget()
         self.family_tree_widget.setColumnCount(5)
         self.family_tree_widget.setHeaderLabels(["宗亲", "国别", "状态", "谥号 / 庙号", "代数"])
@@ -1131,13 +2192,12 @@ class DynastyApp(
         self.family_tree_widget.setAlternatingRowColors(True)
         tab4_layout.addWidget(self.family_tree_widget, 3)
 
-        table_section = QLabel("— 宗 亲 录 —（单击姓名查看详情与家族树）")
-        table_section.setObjectName("section_label")
-        tab4_layout.addWidget(table_section)
+        tab4_layout.addLayout(self.make_section("宗亲录", "单击姓名查看详情与家族树"))
         self.family_table = QTableWidget()
         self.family_table.setColumnCount(9)
         self.family_table.setHorizontalHeaderLabels(["ID", "姓名", "年龄", "称号", "国别", "状态", "谥号", "代数", "绝嗣"])
         self.family_table.verticalHeader().setVisible(False)
+        self.family_table.verticalHeader().setDefaultSectionSize(28)
         self.family_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.family_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         tab4_layout.addWidget(self.family_table, 2)
@@ -1149,19 +2209,19 @@ class DynastyApp(
 
         # Tab 5: 宗藩（左侧精简列表 + 右侧世系主区）
         self.tab5 = QWidget()
-        tab5_layout = QVBoxLayout()
-        tab5_layout.setContentsMargins(10, 8, 10, 8)
+        tab5_layout = QVBoxLayout(self.tab5)
+        tab5_layout.setContentsMargins(12, 10, 12, 10)
         tab5_layout.setSpacing(6)
 
         fief_header = QHBoxLayout()
         fief_header.setContentsMargins(0, 0, 0, 0)
+        fief_header.setSpacing(10)
         fief_title = QLabel("宗藩")
         fief_title.setObjectName("fief_title")
         self.fief_count_label = QLabel("")
         self.fief_count_label.setObjectName("fief_count_label")
-        fief_header.addWidget(fief_title)
-        fief_header.addStretch(1)
-        fief_header.addWidget(self.fief_count_label)
+        fief_header.addWidget(fief_title, 1)
+        fief_header.addWidget(self.fief_count_label, 0, Qt.AlignBottom)
         tab5_layout.addLayout(fief_header)
 
         fief_splitter = QSplitter(Qt.Horizontal)
@@ -1238,49 +2298,161 @@ class DynastyApp(
         self._selected_fief_name = None
         self.fief_table.cellClicked.connect(self.on_fief_table_clicked)
 
-        # Tab 6: 朝廷（内阁六部花名册 + 历任首辅）
+        # Tab 6: 朝堂（内阁六部九卿花名册 + 历任首辅）
         self.tab6 = QWidget()
-        tab6_layout = QVBoxLayout()
-        tab6_layout.setContentsMargins(16, 12, 16, 12)
+        tab6_layout = QVBoxLayout(self.tab6)
+        tab6_layout.setContentsMargins(18, 14, 18, 12)
+        tab6_layout.setSpacing(8)
 
-        court_section = QLabel("— 内 阁 与 六 部 —")
-        court_section.setObjectName("section_label")
-        tab6_layout.addWidget(court_section)
+        tab6_layout.addLayout(self.make_section("内阁、六部与九卿", "点姓名看详情，点职位看历任"))
         self.court_table = QTableWidget()
         self.court_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.court_table.setColumnCount(6)
-        self.court_table.setHorizontalHeaderLabels(["职位", "姓名", "年龄", "能力", "本任年数", "仕途年数"])
+        self.court_table.setColumnCount(7)
+        self.court_table.setHorizontalHeaderLabels(["职位", "姓名", "年龄", "能力", "本任年数", "仕途年数", "政绩"])
         self.court_table.verticalHeader().setVisible(False)
+        self.court_table.verticalHeader().setDefaultSectionSize(30)
         self.court_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.court_table.setToolTip("点击姓名查看官员详情；点击职位等列查看该职历任名录")
         self.court_table.cellClicked.connect(self.on_court_table_clicked)
         tab6_layout.addWidget(self.court_table, 3)
 
-        shoufu_section = QLabel("— 历 任 首 辅 —")
-        shoufu_section.setObjectName("section_label")
-        tab6_layout.addWidget(shoufu_section)
+        tab6_layout.addLayout(self.make_section("历任首辅", "点姓名看详情"))
         self.shoufu_table = QTableWidget()
         self.shoufu_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.shoufu_table.setColumnCount(4)
         self.shoufu_table.setHorizontalHeaderLabels(["姓名", "能力", "任期", "去向"])
         self.shoufu_table.verticalHeader().setVisible(False)
+        self.shoufu_table.verticalHeader().setDefaultSectionSize(28)
         self.shoufu_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.shoufu_table.setToolTip("点击姓名查看官员详情")
         self.shoufu_table.cellClicked.connect(self.on_shoufu_table_clicked)
         tab6_layout.addWidget(self.shoufu_table, 2)
+
+        tab6_layout.addLayout(self.make_section("司礼监（内廷）", "掌批红；点姓名看详情"))
+        self.eunuch_table = QTableWidget()
+        self.eunuch_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.eunuch_table.setColumnCount(7)
+        self.eunuch_table.setHorizontalHeaderLabels(["职位", "姓名", "年龄", "干才", "本任年数", "入宫年数", "贤否"])
+        self.eunuch_table.verticalHeader().setVisible(False)
+        self.eunuch_table.verticalHeader().setDefaultSectionSize(28)
+        self.eunuch_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.eunuch_table.setToolTip("点击姓名查看内臣详情")
+        self.eunuch_table.cellClicked.connect(self.on_eunuch_table_clicked)
+        tab6_layout.addWidget(self.eunuch_table, 1)
         self.tab6.setLayout(tab6_layout)
 
-        # Add tabs
-        self.tabs.addTab(self.tab1, "主界面")
-        self.tabs.addTab(self.tab2, "皇帝信息")
-        self.tabs.addTab(self.tab3, "王朝信息")
-        self.tabs.addTab(self.tab4, "皇室宗亲")
-        self.tabs.addTab(self.tab5, "宗藩")
-        self.tabs.addTab(self.tab6, "朝廷")
-        self.tabs.currentChanged.connect(self.on_main_tab_changed)
+        # Tab 7: 地方（两京一十三省：总督/巡抚/藩臬/府尹/知府）
+        self.tab7 = QWidget()
+        tab7_layout = QVBoxLayout(self.tab7)
+        tab7_layout.setContentsMargins(18, 14, 18, 12)
+        tab7_layout.setSpacing(8)
 
-        layout.addWidget(self.tabs)
-        self.main_game_screen.setLayout(layout)
+        tab7_layout.addLayout(
+            self.make_section("地方治理（两京一十三省 · 总督 · 巡抚 · 藩臬 · 知府）", "点姓名看详情，点职位看该席历任")
+        )
+        self.local_table = QTableWidget()
+        self.local_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.local_table.setColumnCount(8)
+        self.local_table.setHorizontalHeaderLabels(["政区", "职位", "姓名", "年龄", "能力", "本任年数", "仕途年数", "政绩"])
+        self.local_table.verticalHeader().setVisible(False)
+        self.local_table.verticalHeader().setDefaultSectionSize(30)
+        self.local_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.local_table.setToolTip("点击姓名查看官员详情；点击职位等列查看该席历任名录")
+        self.local_table.cellClicked.connect(self.on_local_table_clicked)
+        tab7_layout.addWidget(self.local_table, 1)
+        self.tab7.setLayout(tab7_layout)
+
+        # Tab 8: 武备（五军都督府 / 九边总兵 / 锦衣卫）
+        self.tab8 = QWidget()
+        tab8_layout = QVBoxLayout(self.tab8)
+        tab8_layout.setContentsMargins(18, 14, 18, 12)
+        tab8_layout.setSpacing(8)
+
+        tab8_layout.addLayout(
+            self.make_section("五军都督府、九边总兵与锦衣卫", "点姓名看详情，点职位看该席历任")
+        )
+        self.military_table = QTableWidget()
+        self.military_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.military_table.setColumnCount(7)
+        self.military_table.setHorizontalHeaderLabels(["职位", "姓名", "年龄", "武略", "本任年数", "行伍年数", "军功"])
+        self.military_table.verticalHeader().setVisible(False)
+        self.military_table.verticalHeader().setDefaultSectionSize(30)
+        self.military_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.military_table.setToolTip("点击姓名查看武臣详情；点击职位等列查看该席历任名录")
+        self.military_table.cellClicked.connect(self.on_military_table_clicked)
+        tab8_layout.addWidget(self.military_table, 1)
+        self.tab8.setLayout(tab8_layout)
+
+        # Tab 9: 科举（历科会试 + 候铨进士）
+        self.tab9 = QWidget()
+        tab9_layout = QVBoxLayout(self.tab9)
+        tab9_layout.setContentsMargins(18, 14, 18, 12)
+        tab9_layout.setSpacing(8)
+
+        exam_strip = QFrame()
+        exam_strip.setObjectName("stat_strip")
+        exam_strip_layout = QHBoxLayout(exam_strip)
+        exam_strip_layout.setContentsMargins(18, 12, 18, 12)
+        exam_strip_layout.setSpacing(18)
+        self.exam_latest_label = QLabel()
+        self.exam_chief_label = QLabel()
+        self.exam_zy_label = QLabel()
+        self.exam_total_label = QLabel()
+        for i, (caption, label) in enumerate((
+            ("最近开科", self.exam_latest_label),
+            ("主考", self.exam_chief_label),
+            ("状元", self.exam_zy_label),
+            ("取士之数", self.exam_total_label),
+        )):
+            if i:
+                exam_strip_layout.addWidget(self.make_stat_vline())
+            exam_strip_layout.addLayout(self.make_stat_block(caption, label), 1)
+        tab9_layout.addWidget(exam_strip)
+
+        tab9_layout.addLayout(
+            self.make_section("历科会试", "点击科份翻阅登科录；三年一科，间有恩科")
+        )
+        self.exam_table = QTableWidget()
+        self.exam_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.exam_table.setColumnCount(8)
+        self.exam_table.setHorizontalHeaderLabels(
+            ["科份", "纪年", "主考", "状元", "榜眼", "探花", "取士", "备注"]
+        )
+        self.exam_table.verticalHeader().setVisible(False)
+        self.exam_table.verticalHeader().setDefaultSectionSize(30)
+        self.exam_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.exam_table.setToolTip("点击科份查看该科登科录")
+        self.exam_table.cellClicked.connect(self.on_exam_table_clicked)
+        tab9_layout.addWidget(self.exam_table, 3)
+
+        tab9_layout.addLayout(
+            self.make_section("候铨进士", "在野待铨之新科进士；点姓名看详情")
+        )
+        self.scholar_table = QTableWidget()
+        self.scholar_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.scholar_table.setColumnCount(7)
+        self.scholar_table.setHorizontalHeaderLabels(
+            ["姓名", "年龄", "名次", "等第", "籍贯", "才学", "身份"]
+        )
+        self.scholar_table.verticalHeader().setVisible(False)
+        self.scholar_table.verticalHeader().setDefaultSectionSize(28)
+        self.scholar_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.scholar_table.setToolTip("点击姓名查看进士详情")
+        self.scholar_table.cellClicked.connect(self.on_scholar_table_clicked)
+        tab9_layout.addWidget(self.scholar_table, 2)
+        self.tab9.setLayout(tab9_layout)
+
+        # Add tabs
+        self.tabs.addTab(self.tab1, "天下")
+        self.tabs.addTab(self.tab2, "今上")
+        self.tabs.addTab(self.tab3, "国祚")
+        self.tabs.addTab(self.tab4, "宗亲")
+        self.tabs.addTab(self.tab5, "宗藩")
+        self.tabs.addTab(self.tab6, "朝堂")
+        self.tabs.addTab(self.tab7, "地方")
+        self.tabs.addTab(self.tab8, "武备")
+        self.tabs.addTab(self.tab9, "科举")
+        self.tabs.currentChanged.connect(self.on_main_tab_changed)
 
     def show_fortune_chart_dialog(self):
         """弹出王朝国运折线图（标注在位皇帝与年号）。"""
@@ -1297,8 +2469,11 @@ class DynastyApp(
         dialog.resize(720, 640)
         layout = QVBoxLayout()
 
+        section = QLabel("国史提示词")
+        section.setObjectName("section_label")
+        layout.addWidget(section)
         hint = QLabel("将下面的提示词复制到任意 AI 对话（如 ChatGPT、Claude、豆包等），即可生成一部完整国史。")
-        hint.setObjectName("section_label")
+        hint.setObjectName("hint_label")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -1309,6 +2484,7 @@ class DynastyApp(
 
         btn_row = QHBoxLayout()
         copy_btn = QPushButton("复制到剪贴板")
+        copy_btn.setObjectName("primary_btn")
         close_btn = QPushButton("关闭")
         btn_row.addWidget(copy_btn)
         btn_row.addStretch(1)
@@ -1328,8 +2504,8 @@ class DynastyApp(
         dialog.exec()
 
     def on_main_tab_changed(self, index):
-        """切到宗亲/宗藩/朝廷时立即刷新，避免因节流看到过期数据。"""
-        if index in (3, 4, 5) and self.ongame and self.people:
+        """切到宗亲/宗藩/朝廷/地方/武备时立即刷新，避免因节流看到过期数据。"""
+        if index in (3, 4, 5, 6, 7) and self.ongame and self.people:
             self.update_ui()
 
     def toggle_auto_run(self):

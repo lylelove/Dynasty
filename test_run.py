@@ -24,29 +24,35 @@ events = [e for e in window.event_happened[1:] if e.get("event")]
 assert events, "expected chronicle events"
 assert any(e.get("emperor") for e in events), "chronicle should record emperor (尊号)"
 
-# 朝廷：11 职常满、首辅有更替记录、纪事含拜相
-from dynasty.mixins.court import ALL_POSTS, POST_SHOUFU, POST_CIFU, QUNFU_POSTS, SIX_MINISTRIES
+# 朝廷：26 职常满、首辅有更替记录、纪事含拜相
+from dynasty.mixins.court import (
+    ALL_POSTS, POST_SHOUFU, POST_CIFU, QUNFU_POSTS, SIX_MINISTRIES,
+    JIUQING_EXTRA_POSTS, QINGYI_POOL, POST_PINJI,
+)
 assert window.court_posts, "court should be initialized"
 holders = [window.get_post_holder(p) for p in ALL_POSTS]
-assert all(m is not None for m in holders), "all 11 court posts should be filled"
+assert all(m is not None for m in holders), "all 26 court posts should be filled"
 assert all(m.is_alive and not m.retired for m in holders), "post holders should be active"
 assert window.shoufu_history, "shoufu history should be recorded"
 assert any("首辅" in e.get("event", "") for e in events), "chronicle should record 首辅 events"
 assert all(m.name[0] != window.emperor_firstname for m in window.ministers), \
     "ministers should not share the imperial surname"
+# 品级表覆盖全部官职
+assert all(p in POST_PINJI for p in ALL_POSTS), \
+    f"missing pinji for {[p for p in ALL_POSTS if p not in POST_PINJI]}"
 
-# 仕途资历：尚书/阁臣不得「刚入仕」；初仕早于（或等于）现职，仕途年数达标
+# 仕途资历：阁臣/尚书/九卿/卿贰不得「刚入仕」；初仕早于（或等于）现职，仕途年数达标
 for m in window.ministers:
     assert m.entry_year <= m.post_since_year, "初仕不得晚于现职就任"
-    # 就任尚书/阁职时，初仕至少已满 15 年（post_since - entry）
-    assert (m.post_since_year - m.entry_year) >= 15, \
-        f"{m.name} 初仕至现职仅 {m.post_since_year - m.entry_year} 年"
+    min_before = window._min_career_before_post(m.post)
+    assert (m.post_since_year - m.entry_year) >= min_before, \
+        f"{m.name} 初仕至现职仅 {m.post_since_year - m.entry_year} 年（需 {min_before}）"
     entry_age = m.entry_year - m.birth_year
     assert 18 <= entry_age <= 42, f"{m.name} 初仕年龄异常: {entry_age}"
-# 现任者仕途年数（自初仕）至少 15 年——绝无「本任尚书、入仕 0 年」
+# 现任者仕途年数达标——绝无「本任尚书、入仕 0 年」
 for post in ALL_POSTS:
     m = window.get_post_holder(post)
-    assert (window.year - m.entry_year) >= 15, \
+    assert (window.year - m.entry_year) >= window._min_career_before_post(post), \
         f"{post} holder career years = {window.year - m.entry_year}"
 # 高位能力门槛
 shoufu = window.get_post_holder(POST_SHOUFU)
@@ -54,6 +60,21 @@ assert shoufu.ability >= 6, f"首辅 ability {shoufu.ability} < 6"
 for post in [POST_CIFU] + QUNFU_POSTS:
     m = window.get_post_holder(post)
     assert m.ability >= 5, f"{post} ability {m.ability} < 5"
+for post in JIUQING_EXTRA_POSTS + QINGYI_POOL:
+    m = window.get_post_holder(post)
+    assert m.ability >= 3, f"{post} ability {m.ability} < 3"
+# 阁臣皆有殿阁名号；三公三孤加衔只在受衔者身上出现
+for post in [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS:
+    m = window.get_post_holder(post)
+    assert getattr(m, "dianGe", ""), f"{post} holder should carry a 殿阁 name"
+KNOWN_JIAXIAN = {"太师", "太傅", "太保", "少师", "少傅", "少保"}
+for m in window.ministers:
+    if getattr(m, "jiaxian", ""):
+        assert m.jiaxian in KNOWN_JIAXIAN, f"unknown jiaxian {m.jiaxian}"
+    if m.is_alive:
+        assert not getattr(m, "zengguan", ""), "living ministers should have no 赠官"
+    if getattr(m, "zengguan", ""):
+        assert not m.is_alive and m.zengguan in KNOWN_JIAXIAN
 # 同年级联升迁的 0 年中间职不应残留
 for p in ALL_POSTS:
     for rec in window.post_history[p]:
@@ -70,7 +91,7 @@ retired_alive_over = [
 ]
 assert not retired_alive_over, "retired ministers past their death_age should be dead"
 
-# 死后多有谥号（伏诛/赐死可不谥）
+# 死后多有谥号（伏诛/赐死不谥；获罪罢黜者亦多不谥）
 from dynasty.mixins.court import EXIT_LABELS, EXIT_NO_SHIHAO
 dead = [m for m in window.ministers if not m.is_alive]
 assert dead, "expected some deceased ministers after a full run"
@@ -82,6 +103,8 @@ for m in dead:
     }
     if career_exits & EXIT_NO_SHIHAO:
         continue
+    if getattr(m, "disgraced", False):
+        continue  # 罪废之臣身后多不获谥
     assert m.shihao, f"{m.name} deceased without 谥号 (exits={career_exits})"
 alive_with_shihao = [m for m in window.ministers if m.is_alive and m.shihao]
 assert not alive_with_shihao, "living ministers should not yet have 谥号"
@@ -131,11 +154,338 @@ assert "【五、宰辅（选用素材" in prompt, "history prompt should includ
 assert any(rec["name"] in prompt for rec in window.shoufu_history), \
     "宰辅 section should list 首辅 names"
 
+# 朝堂↔地方通道：升迁贬谪共享 ID 池、身份引用一致、贬谪官员就任地方
+mid_set = {m.id for m in window.ministers}
+oid_set = {o.id for o in window.local_officials}
+assert not (mid_set & oid_set), "minister/local ids must not collide (shared counter)"
+# 每个由地方升入朝堂的朝臣，须有 from_local_official_id 且来源不在地方簿
+for m in window.ministers:
+    if m.from_local_official_id is not None:
+        assert m.from_local_official_id not in oid_set, \
+            "promoted official's source id should not be a live local id"
+# 被贬谪出守者：地方簿中必有对应 from_minister_id 引用
+for o in window.local_officials:
+    if o.from_minister_id is not None:
+        assert o.from_minister_id not in mid_set, \
+            "demoted official's source id should not be a live minister id"
+# 国史提示词含地方治理节
+prompt = window.build_history_prompt()
+assert "【六、地方治理" in prompt, "history prompt should include 地方治理 section"
+
+# 地方官：5 总督 + 两京一十三省各席常满（两京不设藩臬）、知府必系具体府名、
+# 避国姓、资历达标、谥号合理、国史含地方节
+from dynasty.mixins.local_gov import (
+    REGIONS, PROVINCES, CAPITAL_REGIONS, ZONGDU_AREAS, POST_ZONGDU, POST_XUNFU,
+    POST_BUZHENGSHI, POST_ANCHASHI, POST_ZHIFU, POST_FUYIN, REGION_FU, CAPITAL_FU,
+    region_seats, fu_post, LOCAL_POST_PINJI, LOCAL_EXIT_LABELS,
+)
+assert window.local_posts, "local government should be initialized"
+assert REGIONS == CAPITAL_REGIONS + PROVINCES and len(PROVINCES) == 13, \
+    "两京一十三省：政区表应为 2 直隶 + 13 省"
+filled_local = 0
+for area in ZONGDU_AREAS:
+    o = window.get_post_official(area, POST_ZONGDU, 0)
+    assert o is not None and o.is_alive and not o.retired, \
+        f"总督{area} should be filled"
+    assert o.ability >= 5, f"总督{area} ability {o.ability} < 5"
+    assert (window.year - o.entry_year) >= 20, f"总督{area}仕途年数不足"
+    filled_local += 1
+for region in REGIONS:
+    posts_seen = {post for post, _ in region_seats(region)}
+    if region in PROVINCES:
+        assert POST_BUZHENGSHI in posts_seen and POST_ANCHASHI in posts_seen, \
+            f"{region} 十三省应设布政使/按察使"
+    else:
+        assert POST_BUZHENGSHI not in posts_seen and POST_ANCHASHI not in posts_seen, \
+            f"{region} 两京直隶不应设藩臬"
+    for post, seat in region_seats(region):
+        o = window.get_post_official(region, post, seat)
+        assert o is not None and o.is_alive and not o.retired, \
+            f"{region}{post}{seat} should be filled"
+        if post in (POST_ZHIFU, POST_FUYIN):
+            assert isinstance(seat, str) and seat in REGION_FU[region], \
+                f"{region} 守臣席位须系该政区具体府名: {seat}"
+            assert o.prefecture == seat, \
+                f"{region}{seat} 守臣府名不符: {o.prefecture}"
+        filled_local += 1
+    # 各府恰一席；京府为府尹，余府为知府
+    fu_posts = {fu: fu_post(fu) for fu in REGION_FU[region]}
+    for fu, post in fu_posts.items():
+        assert (region, post, fu) in window.local_posts, f"{region}{fu} 席位缺失"
+    assert len(fu_posts) == len(REGION_FU[region])
+assert filled_local == len(ZONGDU_AREAS) + sum(
+    len(region_seats(r)) for r in REGIONS
+), "all local seats should be filled"
+assert all(o.name[0] != window.emperor_firstname for o in window.local_officials), \
+    "local officials should not share the imperial surname"
+for post in (POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI, POST_ANCHASHI,
+             POST_FUYIN, POST_ZHIFU):
+    assert post in LOCAL_POST_PINJI, f"local pinji table incomplete: {post}"
+# 同一政区内府名唯一（跨政区同名府史实并存，如南京/广西各有太平府）；
+# 两京首府为京府（府尹）
+for r, fus in REGION_FU.items():
+    assert len(fus) == len(set(fus)), f"{r} 内府名重复"
+assert {REGION_FU[r][0] for r in CAPITAL_REGIONS} == CAPITAL_FU, \
+    "京府应为两京首府"
+for o in window.local_officials:
+    assert o.entry_year <= o.post_since_year, "初仕不得晚于现职就任"
+    entry_age = o.entry_year - o.birth_year
+    assert 18 <= entry_age <= 42, f"{o.name} 初仕年龄异常: {entry_age}"
+    if o.post in (POST_ZHIFU, POST_FUYIN):
+        assert o.prefecture, "知府/府尹必系具体府名"
+    else:
+        assert not o.prefecture, "藩臬巡抚不系府名"
+# 现任者仕途年数达标（巡抚≥18、布政使≥15、按察使/府尹≥13、知府≥12）
+for region in REGIONS:
+    for post, seat in region_seats(region):
+        o = window.get_post_official(region, post, seat)
+        need = window._min_career_before_local_post(post)
+        assert (window.year - o.entry_year) >= need, \
+            f"{region}{post}仕途年数不足（需 {need}）"
+# 身后谥号：在世者无谥，卒于任者有谥
+alive_local_shihao = [o for o in window.local_officials if o.is_alive and o.shihao]
+assert not alive_local_shihao, "living local officials should not yet have 谥号"
+# 去职原因多样，码值已知
+local_exits = []
+for key, recs in window.local_post_history.items():
+    for rec in recs:
+        if rec.get("exit"):
+            local_exits.append(rec["exit"])
+assert local_exits, "expected some closed local terms"
+unknown_local = set(local_exits) - set(LOCAL_EXIT_LABELS.keys())
+assert not unknown_local, f"unknown local exit codes: {unknown_local}"
+assert len(set(local_exits)) >= 2, f"local exit reasons too homogeneous: {set(local_exits)}"
+
+# 候擢池：征诣阙下者不得同时占据地方席位；池内不得有已故/致仕者
+seated_ids = {oid for oid in window.local_posts.values() if oid is not None}
+awaiting = [o for o in window.local_officials if getattr(o, "awaiting_court", False)]
+for o in awaiting:
+    assert o.id not in seated_ids, f"awaiting official {o.name} still holds a seat"
+    assert o.is_alive and not o.retired, f"awaiting official {o.name} should be active"
+# 「升迁」离任者若未入朝，则应在候擢池或已出池（卒/致仕/外补再任），不可凭空消失
+awaiting_ids = {o.id for o in awaiting}
+for key, recs in window.local_post_history.items():
+    for rec in recs:
+        if rec.get("exit") != "升迁":
+            continue
+        rid = rec.get("mid")
+        if rid in awaiting_ids:
+            continue
+        # 已出池：须已卒/致仕，或外补后重新在任（跨系统者由 person_ids 反查）
+        cur = window.resolve_official_anywhere(rid)
+        if cur is not None and hasattr(cur, "province") and cur.is_alive and not cur.retired:
+            assert cur.id in seated_ids, \
+                f"promoted-away official {rec['name']} vanished without a trace"
+
+# 国史提示词含地方治理节
+prompt = window.build_history_prompt()
+assert "【六、地方治理" in prompt, "history prompt should include 地方治理 section"
+
+# 科第渐盛：有科第出身者初仕年必为某科之年；开国之初荐举为主，
+# 王朝中后期入仕的文官大多有科第出身（散进士回溯，见 exam.py）
+session_years = {s["year"] for s in window.exam_sessions}
+for p in window.ministers + window.local_officials:
+    if getattr(p, "exam_origin", ""):
+        assert p.entry_year in session_years, \
+            f"{p.name} 科第出身而初仕年非科年: {p.entry_year}"
+early_civil = [p for p in window.ministers + window.local_officials if p.entry_year <= 12]
+if early_civil:
+    early_jinshi = sum(1 for p in early_civil if getattr(p, "exam_origin", ""))
+    assert early_jinshi / len(early_civil) <= 0.35, \
+        f"开国之初文官科第占比过高: {early_jinshi}/{len(early_civil)}"
+if window.year > 60:
+    late_civil = [
+        p for p in window.ministers + window.local_officials
+        if p.entry_year >= 40
+    ]
+    assert late_civil, "expected mid/late-dynasty civil entries"
+    late_jinshi = sum(1 for p in late_civil if getattr(p, "exam_origin", ""))
+    assert late_jinshi / len(late_civil) >= 0.6, \
+        f"中后期入仕文官科第占比过低: {late_jinshi}/{len(late_civil)}"
+
+# 武官：五军都督府 5×2 席 + 九边总兵 9 席 + 都司 8 席 + 锦衣卫 1 席常满
+from dynasty.mixins.military import (
+    BORDER_STATIONS, DUDU_COURTS, DUZHUI_PROVINCES, JINYIWEI_STATION,
+    POST_ZONGBING, POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUZHIHUISHI,
+    POST_JINYIWEI, MILITARY_POST_PINJI,
+    MILITARY_EXIT_LABELS, WU_SHIHAO_TOP, WU_SHIHAO_COMMON, WU_SHIHAO_MODEST,
+)
+assert window.military_posts, "military should be initialized"
+for court in DUDU_COURTS:
+    for post, need in ((POST_ZUODUDU, 18), (POST_DUDUTONGZHI, 16)):
+        w = window.get_military_post_official(court, post, 0)
+        assert w is not None and w.is_alive and not w.retired, \
+            f"{court}{post} should be filled"
+        floor = 5 if post == POST_ZUODUDU else 4
+        assert w.ability >= floor, f"{court}{post} ability {w.ability} < {floor}"
+        assert (window.year - w.entry_year) >= need, f"{court}{post}行伍年数不足"
+for station in BORDER_STATIONS:
+    w = window.get_military_post_official(station, POST_ZONGBING, 0)
+    assert w is not None and w.is_alive and not w.retired, \
+        f"{station}总兵 should be filled"
+    assert w.ability >= 3, f"{station}总兵 ability {w.ability} < 3"
+    assert (window.year - w.entry_year) >= 12, f"{station}总兵行伍年数不足"
+for prov in DUZHUI_PROVINCES:
+    w = window.get_military_post_official(prov, POST_DUZHIHUISHI, 0)
+    assert w is not None and w.is_alive and not w.retired, \
+        f"{prov}都指挥使 should be filled"
+    assert w.ability >= 4, f"{prov}都指挥使 ability {w.ability} < 4"
+    assert (window.year - w.entry_year) >= 14, f"{prov}都指挥使行伍年数不足"
+jw = window.get_military_post_official(JINYIWEI_STATION, POST_JINYIWEI, 0)
+assert jw is not None and jw.is_alive and not jw.retired, "锦衣卫指挥使 should be filled"
+assert jw.ability >= 4, f"锦衣卫指挥使 ability {jw.ability} < 4"
+assert (window.year - jw.entry_year) >= 16, "锦衣卫指挥使行伍年数不足"
+assert all(p in MILITARY_POST_PINJI for p in
+           (POST_ZUODUDU, POST_DUDUTONGZHI, POST_ZONGBING, POST_DUZHIHUISHI, POST_JINYIWEI)), \
+    "military pinji table incomplete"
+assert all(w.name[0] != window.emperor_firstname for w in window.military_officials), \
+    "military officials should not share the imperial surname"
+# 武官 ID 与文官共用计数器，不得冲突
+wid_set = {w.id for w in window.military_officials}
+assert not (wid_set & mid_set) and not (wid_set & oid_set), \
+    "military ids must not collide with civil ids (shared counter)"
+# 在世者无谥；非罪死者皆有谥（降用/伏诛/赐死不谥）
+alive_wu_shihao = [w for w in window.military_officials if w.is_alive and w.shihao]
+assert not alive_wu_shihao, "living military officials should not yet have 谥号"
+known_wu_shihao = set(WU_SHIHAO_TOP + WU_SHIHAO_COMMON + WU_SHIHAO_MODEST)
+for w in window.military_officials:
+    if not w.is_alive and w.shihao:
+        assert w.shihao in known_wu_shihao, f"unknown military shihao: {w.shihao}"
+# 去向码值已知；战殁/升迁等专有码在表内
+wu_exits = []
+for key, recs in window.military_post_history.items():
+    for rec in recs:
+        if rec.get("exit"):
+            wu_exits.append(rec["exit"])
+unknown_wu = set(wu_exits) - set(MILITARY_EXIT_LABELS.keys())
+assert not unknown_wu, f"unknown military exit codes: {unknown_wu}"
+# 战殁者必有谥（力战殉国例得美谥）
+for key, recs in window.military_post_history.items():
+    for rec in recs:
+        if rec.get("exit") == "战殁":
+            person = window.resolve_official_anywhere(rec.get("mid"))
+            assert person is not None and person.shihao, \
+                f"战殁将领 {rec['name']} 应有追谥"
+# 国史提示词含武臣节
+prompt = window.build_history_prompt()
+assert "【七、武臣" in prompt, "history prompt should include 武臣 section"
+
+# 内臣：司礼监掌印一、秉笔二、东厂一常满；无谥号；ID 与文武官不冲突
+from dynasty.mixins.eunuch import (
+    EUNUCH_POSTS, POST_ZHANGYIN, BINGBI_POSTS, POST_DONGCHANG,
+    EUNUCH_EXIT_LABELS, min_palace_years,
+)
+assert window.eunuch_posts, "eunuch system should be initialized"
+for post in EUNUCH_POSTS:
+    e = window.get_eunuch_post_holder(post)
+    assert e is not None and e.is_alive and not e.retired, \
+        f"{post} should be filled"
+    assert (window.year - e.entry_year) >= min_palace_years(post), \
+        f"{post} 入宫年资不足"
+zy = window.get_eunuch_post_holder(POST_ZHANGYIN)
+assert zy.ability >= 4, f"掌印太监 ability {zy.ability} < 4"
+assert all(e.name[0] != window.emperor_firstname for e in window.eunuchs), \
+    "eunuchs should not share the imperial surname"
+eid_set = {e.id for e in window.eunuchs}
+assert not (eid_set & mid_set) and not (eid_set & oid_set) and not (eid_set & wid_set), \
+    "eunuch ids must not collide with civil/military ids (shared counter)"
+# 内臣身后无谥号（史实：寺人不获文谥）
+assert all(not e.shihao if hasattr(e, "shihao") else True for e in window.eunuchs)
+# 去向码值已知
+eu_exits = []
+for post, recs in window.eunuch_post_history.items():
+    for rec in recs or []:
+        if rec.get("exit"):
+            eu_exits.append(rec["exit"])
+unknown_eu = set(eu_exits) - set(EUNUCH_EXIT_LABELS.keys())
+assert not unknown_eu, f"unknown eunuch exit codes: {unknown_eu}"
+
+# 科举：三年一科、进士避国姓、释褐者初仕=及第之年、候铨池无超龄、ID 不冲突
+from dynasty.models import (
+    Scholar, SCHOLAR_STATUS_AGED_OUT, SCHOLAR_STATUS_APPOINTED,
+    SCHOLAR_STATUS_DEAD, SCHOLAR_STATUS_WAITING,
+)
+from dynasty.mixins.exam import (
+    EXAM_INTERVAL, EXAM_FIRST_YEAR, SCHOLAR_AGED_OUT_AGE,
+    exam_ganzhi_label, scholar_rank_display,
+)
+assert window.exam_sessions, "exam sessions should be recorded"
+assert window.scholars, "scholars should be recorded"
+# 历科年份：首科在开局次年（year=1），科距不超过三年（恩科只会提前）
+prev_year = None
+for sess in window.exam_sessions:
+    assert sess["year"] >= EXAM_FIRST_YEAR, "first exam should come after founding year"
+    assert sess["label"] == exam_ganzhi_label(sess["year"]), "ganzhi label mismatch"
+    assert sess["zhuangyuan"] and sess["bangyan"] and sess["tanhua"], "三鼎甲必须齐备"
+    assert sess["total"] >= 1 and len(sess["scholar_ids"]) >= 3, "登科录至少含一甲三人"
+    if prev_year is not None:
+        assert 1 <= sess["year"] - prev_year <= EXAM_INTERVAL, \
+            f"exam interval broken: {prev_year} -> {sess['year']}"
+    prev_year = sess["year"]
+# 进士账：状态合法、避国姓、及第年龄合理、候铨池无超龄者
+KNOWN_STATUS = {
+    SCHOLAR_STATUS_WAITING, SCHOLAR_STATUS_APPOINTED,
+    SCHOLAR_STATUS_AGED_OUT, SCHOLAR_STATUS_DEAD,
+}
+for s in window.scholars:
+    assert s.status in KNOWN_STATUS, f"unknown scholar status: {s.status}"
+    assert s.name[0] != window.emperor_firstname, \
+        "scholars should not share the imperial surname"
+    entry_age = s.exam_year - s.birth_year
+    assert 18 <= entry_age <= 42, f"{s.name} 登科年龄异常: {entry_age}"
+    assert 1 <= s.tier <= 3 and s.rank >= 1, f"{s.name} 等第/名次异常"
+    if s.tier == 1:
+        assert 1 <= s.rank <= 3, f"一甲名次应在三鼎甲之内: {s.rank}"
+    if s.status == SCHOLAR_STATUS_WAITING:
+        assert s.is_alive, f"候铨进士 {s.name} 不应在世标志为否"
+        assert (window.year - s.birth_year) <= SCHOLAR_AGED_OUT_AGE + 1, \
+            f"候铨池存在超龄者: {s.name}"
+    if s.status == SCHOLAR_STATUS_DEAD:
+        assert not s.is_alive and s.death_year >= 0, f"{s.name} 卒者标记不一致"
+    if s.status == SCHOLAR_STATUS_APPOINTED:
+        assert s.appoint_note, f"释褐进士 {s.name} 缺释褐去向"
+# 每科一甲恰三人，名次为 1/2/3 且才学定名次（状元 ≥ 榜眼 ≥ 探花）
+for sess in window.exam_sessions:
+    grads = [window.get_scholar_by_id(sid) for sid in sess["scholar_ids"]]
+    grads = [g for g in grads if g is not None]
+    tianya = sorted([g for g in grads if g.tier == 1], key=lambda g: g.rank)
+    assert len(tianya) == 3, f"{sess['label']} 一甲应恰三人，实为 {len(tianya)}"
+    assert [g.rank for g in tianya] == [1, 2, 3]
+    assert tianya[0].ability >= tianya[1].ability >= tianya[2].ability, \
+        f"{sess['label']} 三鼎甲才学序异常"
+    assert sess["zhuangyuan"] == tianya[0].name, "状元姓名与一甲第一名不符"
+# 释褐者：初仕=及第之年；跨系统可反查其现任官员对象
+appointed = [s for s in window.scholars if s.status == SCHOLAR_STATUS_APPOINTED]
+assert appointed, "expected some appointed scholars after a full run"
+for s in appointed:
+    person = window.resolve_official_anywhere(s.id)
+    assert person is not None, f"释褐进士 {s.name} 无法跨系统反查"
+    if person.id != s.id:  # 已转为朝臣/地方官
+        assert person.entry_year == s.exam_year, \
+            f"{s.name} 释褐后初仕年（{person.entry_year}）应等于及第之年（{s.exam_year}）"
+        assert getattr(person, "exam_origin", ""), f"{s.name} 释褐后应有科举出身标签"
+# 进士 ID 与各系统共用计数器，不得冲突
+sid_set = {s.id for s in window.scholars}
+assert not (sid_set & mid_set) and not (sid_set & oid_set) \
+    and not (sid_set & wid_set) and not (sid_set & eid_set), \
+    "scholar ids must not collide with civil/military/eunuch ids (shared counter)"
+# 开科纪事入天下纪事
+assert any("知贡举" in e.get("event", "") for e in events), \
+    "chronicle should record exam sessions"
+# 国史提示词含科举节
+prompt = window.build_history_prompt()
+assert "【八、科举" in prompt, "history prompt should include 科举 section"
+assert any(sess["zhuangyuan"] in prompt for sess in window.exam_sessions[-4:]), \
+    "科举 section should list recent 状元 names"
+
 print(f"Passed: ran to year {window.year}, dynasty "
       f"{'ended' if window.dynasty_die else 'still standing'}, "
       f"{len(window.listjson)} emperors recorded, "
       f"{len(events)} chronicle rows, "
-      f"{len(window.ministers)} ministers, {len(window.shoufu_history)} 首辅")
+      f"{len(window.ministers)} ministers, {len(window.shoufu_history)} 首辅, "
+      f"{len(window.local_officials)} 地方官, {len(window.military_officials)} 武臣, "
+      f"{len(window.eunuchs)} 内臣, "
+      f"{len(window.exam_sessions)} 科, {len(window.scholars)} 进士")
 
 # 重开路径：朝廷清空
 window.gamemin_dynasty_new()
@@ -147,5 +497,34 @@ assert window.shoufu_history is window.post_history["首辅"], \
     "restart should re-alias shoufu_history"
 assert window.used_minister_shihao == set() and window.court_last_emperor_id is None, \
     "restart should reset court bookkeeping"
+# 重开路径：地方官清空
+assert window.local_officials == [] and window.local_posts == {}, \
+    "restart should reset local government"
+assert all(window.local_post_history.get(k) == [] for k in window.local_post_history), \
+    "restart should clear all local post histories"
+assert window.used_local_shihao == set(), "restart should reset local shihao bookkeeping"
+# 重开路径：武官清空
+assert window.military_officials == [] and window.military_posts == {}, \
+    "restart should reset the military"
+assert all(window.military_post_history.get(k) == [] for k in window.military_post_history), \
+    "restart should clear all military post histories"
+assert window.used_military_shihao == set(), "restart should reset military shihao bookkeeping"
+# 重开路径：内臣清空
+assert window.eunuchs == [] and window.eunuch_posts == {}, \
+    "restart should reset the eunuch system"
+assert all(window.eunuch_post_history.get(k) == [] for k in window.eunuch_post_history), \
+    "restart should clear all eunuch post histories"
+assert window.eunuch_last_emperor_id is None, \
+    "restart should reset eunuch emperor tracking"
+# 重开路径：科举清空
+assert window.exam_sessions == [] and window.scholars == [], \
+    "restart should reset the exam system"
+assert window.next_exam_year == 1 and window.exam_last_emperor_id is None, \
+    "restart should reset exam bookkeeping"
+# 重开路径：宗室谥号簿与明君保底标记清空
+assert getattr(window, "used_prince_shihao", None) == set(), \
+    "restart should reset prince shihao bookkeeping"
+assert getattr(window, "_reign_mingjun_floor_used", None) is False, \
+    "restart should reset the brilliant-ruler floor flag"
 assert window.d_time == "", "restart should clear the yearly event snapshot"
 sys.exit(0)

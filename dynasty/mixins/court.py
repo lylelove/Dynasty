@@ -1,16 +1,61 @@
 # -*- coding: utf-8 -*-
-"""朝廷：内阁与六部的自动演化（老病致仕、卒于任、递补拜相）。"""
+"""朝廷：内阁、六部（尚书/侍郎）、都察院、通政司、大理寺、翰林院、
+詹事府、太仆寺的自动演化（老病致仕、卒于任、递补拜相），另辖三公三孤
+加衔与卒后赠官。"""
 import math
 import random
 
 from dynasty.models import Minister
 
-# 官职（明制）：内阁三级 + 六部尚书，共 11 职
+# 官职（明制）：内阁三级 + 六部 + 九卿 + 卿贰（侍郎/副都御史/翰林/詹事/太仆），共 26 职
 POST_SHOUFU = "首辅"
 POST_CIFU = "次辅"
 QUNFU_POSTS = ["群辅一", "群辅二", "群辅三"]   # 内阁大学士（不分先后，界面统称群辅）
 SIX_MINISTRIES = ["吏部尚书", "户部尚书", "礼部尚书", "兵部尚书", "刑部尚书", "工部尚书"]
-ALL_POSTS = [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS + SIX_MINISTRIES
+POST_LIBU_SHANGSHU = "礼部尚书"   # 知贡举：科举主考例行由礼部尚书充任
+SIX_DEPUTIES = ["吏部侍郎", "户部侍郎", "礼部侍郎", "兵部侍郎", "刑部侍郎", "工部侍郎"]
+# 九卿之列（六部之外）：都御史掌纠劾，通政使掌章奏出纳，大理寺卿掌谳狱
+POST_YUSHI_LEFT = "左都御史"
+POST_YUSHI_RIGHT = "右都御史"
+FUDUYUSHI_POSTS = ["左副都御史", "右副都御史"]
+POST_TONGZHENGSHI = "通政使"
+POST_DALISIQING = "大理寺卿"
+JIUQING_EXTRA_POSTS = [
+    POST_YUSHI_LEFT, POST_YUSHI_RIGHT, POST_TONGZHENGSHI, POST_DALISIQING,
+]
+# 卿贰之池：侍郎、副都御史与清华清要之职（储相之地）
+POST_HANLIN = "掌院学士"
+POST_ZHANSHI = "詹事"
+POST_TAIPU = "太仆寺卿"
+QINGYI_POOL = SIX_DEPUTIES + FUDUYUSHI_POSTS + [POST_HANLIN, POST_ZHANSHI, POST_TAIPU]
+ALL_POSTS = (
+    [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS + SIX_MINISTRIES
+    + JIUQING_EXTRA_POSTS + QINGYI_POOL
+)
+
+# 殿阁大学士名号（明制：中极/建极/文华/武英/文渊阁/东阁）
+DIANGE_NAMES = ["中极殿", "建极殿", "文华殿", "武英殿", "文渊阁", "东阁"]
+
+# 三公三孤（虚衔：柄国重臣加官，卒后赠官；不设席位）
+SANGONG_TITLES = ["太师", "太傅", "太保"]
+SANGU_TITLES = ["少师", "少傅", "少保"]
+
+# 品级（明制，供详情弹窗与文档展示；总督/巡抚为差衔见 local_gov）
+POST_PINJI = {
+    POST_SHOUFU: "正五品（殿阁大学士）",
+    POST_CIFU: "正五品（殿阁大学士）",
+    **{p: "正五品（殿阁大学士）" for p in QUNFU_POSTS},
+    **{p: "正二品" for p in SIX_MINISTRIES},
+    **{p: "正三品" for p in SIX_DEPUTIES},
+    POST_YUSHI_LEFT: "正二品",
+    POST_YUSHI_RIGHT: "正二品",
+    **{p: "正三品" for p in FUDUYUSHI_POSTS},
+    POST_TONGZHENGSHI: "正三品",
+    POST_DALISIQING: "正三品",
+    POST_HANLIN: "正五品",
+    POST_ZHANSHI: "正三品",
+    POST_TAIPU: "从三品",
+}
 
 # 致仕：65 起逐年概率上升，75 强制（首辅恋栈：概率减半，78 强制）
 RETIRE_AGE = 65
@@ -64,8 +109,20 @@ EXIT_NO_SHIHAO = frozenset({"伏诛", "赐死"})  # 罪死多不获美谥
 
 
 def post_display(post):
-    """界面/纪事用职名：群辅一/二/三统称「群辅」。"""
-    return "群辅" if post in QUNFU_POSTS else post
+    """界面/纪事用职名：群辅一/二/三统称「群辅」；都御史冠以院名。"""
+    if post in QUNFU_POSTS:
+        return "群辅"
+    if post == POST_YUSHI_LEFT:
+        return "都察院左都御史"
+    if post == POST_YUSHI_RIGHT:
+        return "都察院右都御史"
+    if post in FUDUYUSHI_POSTS:
+        return f"都察院{post}"
+    if post == POST_HANLIN:
+        return "翰林院掌院学士"
+    if post == POST_ZHANSHI:
+        return "詹事府詹事"
+    return post
 
 
 def empty_post_history():
@@ -89,7 +146,7 @@ def format_term_years(start_year, end_year, current_year):
 
 
 class CourtMixin:
-    """朝廷（内阁 + 六部）的组建、年度演化与国运影响。"""
+    """朝廷（内阁 + 六部 + 九卿）的组建、年度演化与国运影响。"""
 
     # —— 查询 ——
 
@@ -100,6 +157,58 @@ class CourtMixin:
             if m.id == mid:
                 return m
         return None
+
+    def get_minister_by_local_official_id(self, oid):
+        """据地方官 id 反查其升迁入朝后的朝臣（供跨系统履历/弹窗用）。
+
+        支持多跳转任：若此人已再次贬谪出京，则返回到期终对应的地方官。
+        """
+        if oid is None:
+            return None
+        # 现任朝臣直接按 from_local_official_id 匹配
+        for m in self.ministers:
+            if getattr(m, "from_local_official_id", None) == oid:
+                return m
+        # 多跳：按身份账追溯。原 id 若在本朝臣的 person_ids 中，返回该朝臣
+        for m in self.ministers:
+            if oid in getattr(m, "person_ids", {m.id}):
+                return m
+        return None
+
+    def get_any_official_by_person_ids(self, person_ids):
+        """按身份账任意 id 集反查当前对象（朝臣/地方官/武官/内臣均可）。
+
+        person_ids: 身份账内任意一个 id 的集合，或单 id。
+        """
+        if not person_ids:
+            return None
+        ids = set(person_ids)
+        for m in self.ministers:
+            if m.id in ids or ids & getattr(m, "person_ids", {m.id}):
+                return m
+        for o in getattr(self, "local_officials", []):
+            if o.id in ids or ids & getattr(o, "person_ids", {o.id}):
+                return o
+        for w in getattr(self, "military_officials", []):
+            if w.id in ids or ids & getattr(w, "person_ids", {w.id}):
+                return w
+        for e in getattr(self, "eunuchs", []):
+            if e.id in ids or ids & getattr(e, "person_ids", {e.id}):
+                return e
+        # 候铨进士殿后：已释褐者的 id 在朝臣/地方官身份账中，先于登科录命中
+        for s in getattr(self, "scholars", []):
+            if s.id in ids or ids & getattr(s, "person_ids", {s.id}):
+                return s
+        return None
+
+    def resolve_official_anywhere(self, any_id):
+        """据任一 id（朝臣或地方官，含历次转任的旧 id）解析出该人当前对象。
+
+        优先按身份账（person_ids）匹配，可跨越任意多次「朝堂↔地方」转任。
+        """
+        if any_id is None:
+            return None
+        return self.get_any_official_by_person_ids({any_id})
 
     def get_post_holder(self, post):
         return self.get_minister_by_id(self.court_posts.get(post))
@@ -115,15 +224,33 @@ class CourtMixin:
         return hist.get(post, [])
 
     def get_minister_career(self, mid):
-        """某朝臣各职履历，按就任年排序。每项含 post 字段。"""
+        """某朝臣各职履历，按就任年排序。每项含 post 字段。
+
+        自地方官升入朝堂者，并入其地方任期；跨越多次转任者，
+        按身份账（person_ids）合并其全部朝堂与地方任期，
+        使弹窗与历任表能完整呈现「地方→朝堂」的完整仕途。
+        """
         if mid is None:
             return []
+        m = self.get_minister_by_id(mid)
+        ids = set(getattr(m, "person_ids", {mid})) if m is not None else {mid}
         terms = []
         hist_all = getattr(self, "post_history", None) or {}
         for post in ALL_POSTS:
             for rec in hist_all.get(post) or []:
-                if rec.get("mid") == mid:
+                if rec.get("mid") in ids:
                     terms.append({**rec, "post": post})
+        # 并入地方任期：按身份账在地方历任账中反查
+        from dynasty.mixins.local_gov import post_with_seat
+        local_hist = getattr(self, "local_post_history", None) or {}
+        for recs in local_hist.values():
+            for rec in recs:
+                if rec.get("mid") in ids:
+                    post_txt = post_with_seat(rec.get("post", ""), rec.get("seat", ""))
+                    terms.append({
+                        **rec,
+                        "post": f"{rec.get('province', '')}{post_txt}",
+                    })
         terms.sort(key=lambda r: (r.get("start_year", 0), ALL_POSTS.index(r["post"]) if r.get("post") in ALL_POSTS else 99))
         return terms
 
@@ -145,7 +272,13 @@ class CourtMixin:
         """就任该职前至少须有的仕途年数（自初仕起算）。"""
         if post == POST_SHOUFU or post == POST_CIFU or post in QUNFU_POSTS:
             return 20
-        return 15
+        if post in SIX_MINISTRIES or post == POST_YUSHI_LEFT:
+            return 15
+        if post == POST_YUSHI_RIGHT or post in FUDUYUSHI_POSTS:
+            return 13
+        if post == POST_HANLIN:
+            return 10
+        return 12
 
     def _min_ability_for_post(self, post):
         """该职最低材具门槛（高位不宜庸才久居）。"""
@@ -153,6 +286,11 @@ class CourtMixin:
             return 6
         if post == POST_CIFU or post in QUNFU_POSTS:
             return 5
+        if post == POST_YUSHI_LEFT or post == POST_YUSHI_RIGHT:
+            return 4
+        # 储相清要之地与辅导东宫者不宜庸流
+        if post == POST_HANLIN or post == POST_ZHANSHI:
+            return 4
         return 3
 
     def _roll_entry_year(self, age, post, prior_tenure=0):
@@ -165,10 +303,12 @@ class CourtMixin:
         min_before_post = self._min_career_before_post(post)
         tenure = max(0, int(prior_tenure))
         min_total_career = min_before_post + tenure
-        latest_entry_age = max(22, age - min_total_career)
         earliest_entry_age = 22
+        latest_entry_age = age - min_total_career
         if latest_entry_age < earliest_entry_age:
-            entry_age = max(18, age - min_total_career)
+            # 年龄撑不起「初仕上限 + 授职最低资历」：初仕提前（不低于 18），
+            # 保证仕途年数达标；recruit_minister 已保证 age ≥ 18 + min_total
+            entry_age = max(18, latest_entry_age)
         else:
             span = latest_entry_age - earliest_entry_age
             entry_age = earliest_entry_age + (
@@ -183,10 +323,91 @@ class CourtMixin:
             m.ability = floor + math.floor(random.random() * max(1, 9 - floor + 1))
             m.ability = min(9, max(floor, m.ability))
 
+    # —— 地方→朝堂升迁通道 ——
+
+    def _local_to_minister(self, o, post):
+        """地方官（巡抚/知府）就地转任朝臣：继承姓名/生年/初仕/能力/天寿。"""
+        m = Minister(
+            self.next_official_id,
+            o.name,
+            o.birth_year,
+            o.entry_year,
+            post,
+        )
+        self.next_official_id += 1
+        m.ability = o.ability
+        m.death_age = o.death_age
+        m.age = o.age
+        m.death_year = o.death_year
+        m.post_since_year = self.year
+        m.merit = getattr(o, "merit", 0)
+        m.from_local_official_id = o.id
+        m.exam_origin = getattr(o, "exam_origin", "")
+        o.promoted_to_court_id = m.id
+        # 身份账：继承原地方官历次 id（含其贬谪来源），保证跨系统任意反查
+        m.person_ids = set(getattr(o, "person_ids", {o.id})) | {m.id}
+        return m
+
+    def _promote_local_to_court(self, post):
+        """地方→朝堂升迁通道：择优升任巡抚/知府入朝补缺。成功返回 True。
+
+        优先取「候擢池」中治绩征诣阙下者（考绩卓异、虚位以待），
+        次取在任地方官。要求：资历满足朝职、能力高出该职门槛一级。
+        原地方任期以「升迁」闭合，人员移出地方簿、移入朝臣簿。
+        """
+        candidates = []
+        for o in self.local_officials:
+            if not o.is_alive or o.retired:
+                continue
+            awaiting = getattr(o, "awaiting_court", False)
+            if not awaiting and self._find_local_key(o) is None:
+                continue
+            if self.year - o.entry_year < self._min_career_before_post(post):
+                continue
+            min_ab = self._min_ability_for_post(post)
+            if o.ability < min_ab + 1:
+                continue
+            # 候擢者已在阙下，同年高者不复征（免老候无成）
+            if awaiting and (self.year - o.birth_year) > 66:
+                continue
+            candidates.append(o)
+        if not candidates:
+            return False
+        # 候擢者优先；同列则能力高者先，再取年长者
+        candidates.sort(key=lambda o: (
+            0 if getattr(o, "awaiting_court", False) else 1,
+            -o.ability,
+            o.birth_year,
+        ))
+        best = candidates[0]
+        if getattr(best, "awaiting_court", False):
+            # 候擢者无现席：任期已于入池时以「升迁」闭合
+            best.awaiting_court = False
+        else:
+            key = self._find_local_key(best)
+            if key is None:
+                return False
+            self._close_local_term(best, key, "升迁")
+            self.local_posts[key] = None
+        self.local_officials = [x for x in self.local_officials if x.id != best.id]
+        # 转任朝堂
+        from dynasty.mixins.local_gov import local_official_title
+        m = self._local_to_minister(best, post)
+        self._apply_post_ability_floor(m, post)
+        self.ministers.append(m)
+        self.court_posts[post] = m.id
+        self._open_post_term(m, post)
+        self._append_court_event(
+            f"以{local_official_title(best)}{best.name}治绩为天下最，"
+            f"召入朝堂拜{post_display(post)}。"
+        )
+        return True
+
     def recruit_minister(self, post, min_age=42, max_age=55, prior_tenure=0):
         """招募一名新朝臣就任 post（默认按尚书资历：年长且已有仕途）。
 
         prior_tenure: 开国时可回溯现职已任年数（中途补缺则为 0）。
+        阁职另掷殿阁名号（中极殿/建极殿/文华殿……大学士）。
         """
         age = min_age + math.floor(random.random() * (max_age - min_age + 1))
         tenure = max(0, int(prior_tenure))
@@ -196,13 +417,18 @@ class CourtMixin:
             age = min_age_needed
         birth_year = self.year - age
         entry_year = self._roll_entry_year(age, post, prior_tenure=tenure)
+        # 散进士回溯：中后期入朝者多为科第出身（卿贰尤甚，见 exam.py）
+        entry_year, exam_origin = self.roll_recruit_jinshi_origin(entry_year, birth_year, max_p=0.90)
         m = Minister(
-            self.next_minister_id,
+            self.next_official_id,
             self.generate_minister_name(),
             birth_year,
             entry_year,
             post,
         )
+        m.exam_origin = exam_origin
+        if post in ([POST_SHOUFU, POST_CIFU] + QUNFU_POSTS):
+            m.dianGe = random.choice(DIANGE_NAMES)
         self._apply_post_ability_floor(m, post)
         # 现职就任年：补缺自本年；开国可回溯已任若干年（不得早于初仕+最低资历）
         post_since = self.year - tenure
@@ -219,14 +445,14 @@ class CourtMixin:
         min_death = max(age, age_at_post) + 2
         if m.death_age < min_death:
             m.death_age = min_death + math.floor(random.random() * 8)
-        self.next_minister_id += 1
+        self.next_official_id += 1
         self.ministers.append(m)
         self.court_posts[post] = m.id
         self._open_post_term(m, post, start_year=post_since)
         return m
 
     def init_court(self):
-        """开国组建朝廷：11 职各授一人；尚书已有资历，首辅偏年长。"""
+        """开国组建朝廷：26 职各授一人；尚书已有资历，首辅偏年长。"""
         self.court_last_emperor_id = self.emperor_id
         if not getattr(self, "post_history", None):
             self.post_history = empty_post_history()
@@ -238,35 +464,70 @@ class CourtMixin:
                 self.recruit_minister(post, min_age=50, max_age=62, prior_tenure=prior)
             elif post == POST_CIFU or post in QUNFU_POSTS:
                 self.recruit_minister(post, min_age=48, max_age=58, prior_tenure=prior)
-            else:
+            elif post in SIX_MINISTRIES or post == POST_YUSHI_LEFT:
                 self.recruit_minister(post, min_age=42, max_age=55, prior_tenure=prior)
+            elif post in QINGYI_POOL:
+                self.recruit_minister(post, min_age=38, max_age=52, prior_tenure=prior)
+            else:
+                self.recruit_minister(post, min_age=40, max_age=52, prior_tenure=prior)
         shoufu = self.get_shoufu()
         self._append_court_event(f"拜{shoufu.name}为内阁首辅，总揽机务。")
 
     # —— 年度演化 ——
 
     def gamemin_court(self):
-        """每年：新君察相 → 老/病/政争去职 → 林下终老 → 递补 → 权臣察验。"""
+        """每年：新君察相 → 老/病/政争去职 → 林下终老 → 递补 → 政绩 →
+        权臣察验 → 三公三孤加衔。"""
         if not self.court_posts:
             return
         self._court_new_emperor_check()
         self._court_aging_and_exit()
         self._court_offstage_deaths()
         self._court_fill_vacancies()
+        self._court_merit()
         self._court_quanchen_check()
+        self._court_honorifics_check()
+
+    def _court_merit(self):
+        """政绩累计：贤能任职日久绩效自积，庸臣旷职贻误。"""
+        for m in self.ministers:
+            if not m.is_alive or m.retired:
+                continue
+            if m.ability >= 6:
+                m.merit += 1
+            elif m.ability <= 3:
+                m.merit -= 1
+            # 当年国运大涨大跌，辅政诸臣与有荣辱
+            if self.data_dynasty_hp_change >= 4:
+                m.merit += 1
+            elif self.data_dynasty_hp_change <= -5:
+                m.merit -= 1
 
     def _remove_from_post(self, m, post, exit_reason, event_text=None):
         """统一卸任：闭合任期、清空席位、按去向处理生死/致仕，可选纪事。"""
         self.court_posts[post] = None
         self._close_post_term(m, post, exit_reason)
+        # 丁忧三年、病免/终养五年服阕病愈后可起复；罪废者终身不复
+        m.recall_ready_year = {
+            "丁忧": self.year + 3,
+            "病免": self.year + 5,
+            "终养": self.year + 5,
+        }.get(exit_reason, 0)
         if exit_reason in EXIT_DEATH_LIKE:
             m.is_alive = False
             m.death_year = self.year
             m.retired = True
+            self._grant_posthumous_office(m)
             if exit_reason not in EXIT_NO_SHIHAO:
                 self._grant_minister_shihao(m)
         else:
             m.retired = True
+            # 罢黜/削职/谪贬：获罪去职，身后多不获谥
+            if exit_reason in ("罢", "削职", "谪贬", "伏诛", "赐死"):
+                m.disgraced = True
+            # 罢黜/外放/谪贬/削职：进入地方官待补池（贬谪通道）
+            if exit_reason in ("罢", "削职", "外放", "谪贬"):
+                m.available_local = True
         if event_text:
             self._append_court_event(event_text)
 
@@ -431,14 +692,15 @@ class CourtMixin:
                 reason = "暴卒" if random.random() < 0.08 else "卒"
                 self._remove_from_post(m, post, reason)
                 if post == POST_SHOUFU:
+                    zeng = f"，赠{m.zengguan}" if getattr(m, "zengguan", "") else ""
                     shi = f"，追谥{m.shihao}" if m.shihao else ""
                     if reason == "暴卒":
                         self._append_court_event(
-                            f"内阁首辅{m.name}暴卒于任上，朝野骇愕{shi}。"
+                            f"内阁首辅{m.name}暴卒于任上，朝野骇愕{zeng}{shi}。"
                         )
                     else:
                         self._append_court_event(
-                            f"内阁首辅{m.name}卒于任上，帝辍朝三日{shi}。"
+                            f"内阁首辅{m.name}卒于任上，帝辍朝三日{zeng}{shi}。"
                         )
                 continue
             # 高年致仕 / 病免 / 终养
@@ -465,7 +727,10 @@ class CourtMixin:
                 self._remove_from_post(m, post, reason, event)
 
     def _court_offstage_deaths(self):
-        """去职仍在世者林下终老：继续计龄，至天年而卒（曾任首辅者记一笔）。"""
+        """去职仍在世者林下终老：继续计龄，至天年而卒（曾任首辅者记一笔）。
+
+        罪废之臣身后多不获谥（间有平反追谥者）；清慎之臣则如制备谥。
+        """
         for m in self.ministers:
             if not m.is_alive or not m.retired:
                 continue
@@ -473,11 +738,27 @@ class CourtMixin:
             if m.age >= m.death_age:
                 m.is_alive = False
                 m.death_year = self.year
+                if getattr(m, "disgraced", False):
+                    if random.random() >= 0.35:
+                        continue
+                    # 获罪而卒，间有身后昭雪追谥者
+                    self._grant_minister_shihao(m)
+                    if m.shihao and any(
+                        rec.get("mid") == m.id for rec in self.shoufu_history
+                    ):
+                        self._append_court_event(
+                            f"前首辅{m.name}卒于里第，帝念旧劳，昭雪追谥{m.shihao}。"
+                        )
+                    continue
+                self._grant_posthumous_office(m)
                 self._grant_minister_shihao(m)
                 if m.shihao and any(
                     rec.get("mid") == m.id for rec in self.shoufu_history
                 ):
-                    self._append_court_event(f"前首辅{m.name}薨于里第，诏赠太傅，谥{m.shihao}。")
+                    zeng = f"，赠{m.zengguan}" if getattr(m, "zengguan", "") else ""
+                    self._append_court_event(
+                        f"前首辅{m.name}薨于里第{zeng}，谥{m.shihao}。"
+                    )
 
     def _grant_minister_shihao(self, m):
         """身后追谥：寻常卒后多得谥；材具高者更易得美谥之极（文正等）。"""
@@ -532,8 +813,58 @@ class CourtMixin:
             # 国祚生死只在 gamemin_dynasty() 结算，此处不直接压到 0 以下
             self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
 
+    # —— 三公三孤：加衔与赠官 ——
+
+    def _court_honorifics_check(self):
+        """三公三孤加衔：柄国重臣年劳俱茂者加太师至少保（虚衔，中叶后浸滥）。
+
+        首辅任久材高例得公孤；六部长贰之尤著者间加三孤。
+        """
+        shoufu = self.get_shoufu()
+        if shoufu is not None and not shoufu.jiaxian:
+            tenure = self.year - shoufu.post_since_year
+            if shoufu.ability >= 8 and tenure >= 8:
+                pool = SANGONG_TITLES if (tenure >= 14 or shoufu.quanchen) else SANGU_TITLES
+                shoufu.jiaxian = random.choice(pool)
+                self._append_court_event(
+                    f"首辅{shoufu.name}辅政有年，勋德茂著，加{shoufu.jiaxian}衔。"
+                )
+        # 六部长贰之尤著者间加三孤（低频，防衔满天下）
+        if random.random() < 0.15:
+            candidates = [
+                m for m in self.ministers
+                if m.is_alive and not m.retired and not m.jiaxian
+                and m.post in (SIX_MINISTRIES + [POST_YUSHI_LEFT, POST_YUSHI_RIGHT])
+                and m.ability >= 8 and m.merit >= 4
+                and (self.year - m.post_since_year) >= 6
+            ]
+            if candidates:
+                m = random.choice(candidates)
+                m.jiaxian = random.choice(SANGU_TITLES)
+                self._append_court_event(
+                    f"{post_display(m.post)}{m.name}夙夜在公，劳绩茂著，"
+                    f"加{m.jiaxian}衔。"
+                )
+
+    def _grant_posthumous_office(self, m):
+        """卒后赠官：三公三孤视材具勋劳（罪废者不赠；曾任首辅者赠公）。"""
+        if getattr(m, "zengguan", "") or getattr(m, "disgraced", False):
+            return
+        was_shoufu = any(
+            rec.get("mid") == m.id for rec in self.shoufu_history
+        )
+        if was_shoufu and m.ability >= 8:
+            m.zengguan = random.choice(["太师", "太傅"])
+        elif was_shoufu:
+            m.zengguan = random.choice(SANGU_TITLES)
+        elif m.ability >= 8 and m.merit >= 4:
+            m.zengguan = random.choice(["少师", "少傅"])
+        elif m.ability >= 7:
+            m.zengguan = random.choice(["少傅", "少保"])
+
     def _court_fill_vacancies(self):
-        """递补链：次辅升首辅 → 群辅升次辅 → 尚书入阁 → 招新人补尚书。
+        """递补链：次辅升首辅 → 群辅升次辅 → 尚书入阁 → 卿贰升尚书 →
+        卿贰升九卿 → 择优递补。
 
         多职同年出缺时需级联多轮（如首辅、次辅同年卒），故循环至无缺可补。
         同年连升时中间职的 0 年记录由 `_close_post_term` 折叠删除。
@@ -549,14 +880,14 @@ class CourtMixin:
                     moved = True
 
             if self.court_posts.get(POST_CIFU) is None:
-                best = self._best_holder_of(QUNFU_POSTS)
+                best = self._best_holder_of(QUNFU_POSTS, for_post=POST_CIFU)
                 if best is not None:
                     self._move_minister(best[0], best[1], POST_CIFU)
                     moved = True
 
             for post in QUNFU_POSTS:
                 if self.court_posts.get(post) is None:
-                    best = self._best_holder_of(SIX_MINISTRIES)
+                    best = self._best_holder_of(SIX_MINISTRIES, for_post=post)
                     if best is not None:
                         self._move_minister(best[0], best[1], post)
                         moved = True
@@ -564,41 +895,141 @@ class CourtMixin:
                             self._append_court_event(
                                 f"{best[0].name}以才望入阁预机务，时论许为名臣。"
                             )
+                    elif self._promote_local_to_court(post):
+                        moved = True
 
             for post in SIX_MINISTRIES:
                 if self.court_posts.get(post) is None:
+                    # 起复与外擢并重：约半数先起复丁忧服阕/病愈之前官，
+                    # 余以地方→朝堂择优升任；两途皆不得，方自九卿卿贰擢任
+                    if random.random() < 0.5 and self._court_recall_mourner(post):
+                        moved = True
+                        continue
+                    if self._promote_local_to_court(post):
+                        moved = True
+                        continue
+                    if self._court_recall_mourner(post):
+                        moved = True
+                        continue
+                    # 九卿卿贰升尚书：台谏寺监之长、六部贰卿擢长本部
+                    best = self._best_holder_of(
+                        JIUQING_EXTRA_POSTS + QINGYI_POOL, for_post=post,
+                    )
+                    if best is not None:
+                        self._move_minister(best[0], best[1], post)
+                        moved = True
+                        if best[0].ability >= 8:
+                            self._append_court_event(
+                                f"擢{post_display(best[1])}{best[0].name}为"
+                                f"{post}，朝野重之。"
+                            )
+                        continue
                     # 新拜尚书：已有多年仕途的中年郎署之选
                     self.recruit_minister(post, min_age=42, max_age=55)
+                    moved = True
+
+            for post in JIUQING_EXTRA_POSTS:
+                if self.court_posts.get(post) is None:
+                    # 九卿之缺：地方→朝堂擢用为先，次自卿贰擢，末新拜
+                    if self._promote_local_to_court(post):
+                        moved = True
+                        continue
+                    best = self._best_holder_of(QINGYI_POOL, for_post=post)
+                    if best is not None:
+                        self._move_minister(best[0], best[1], post)
+                        moved = True
+                        continue
+                    self.recruit_minister(post, min_age=40, max_age=52)
+                    moved = True
+
+            for post in QINGYI_POOL:
+                if self.court_posts.get(post) is None:
+                    # 翰林/詹事为清华清要之职：先自科第擢（状元探花、
+                    # 馆选庶吉士之流），次地方擢用，末新拜（部寺迁转）
+                    if (
+                        post in (POST_HANLIN, POST_ZHANSHI)
+                        and self._appoint_scholar_to_court(post)
+                    ):
+                        moved = True
+                        continue
+                    if self._promote_local_to_court(post):
+                        moved = True
+                        continue
+                    if self._appoint_scholar_to_court(post):
+                        moved = True
+                        continue
+                    self.recruit_minister(post, min_age=38, max_age=52)
                     moved = True
 
             if not moved:
                 break
 
-        # 极端情形（内阁连年凋零）：仍空的阁职直接招资深者，保证 11 职常满
+        # 极端情形（内阁连年凋零）：仍空的阁职直接招资深者，保证 26 职常满
         for post in [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS:
             if self.court_posts.get(post) is None:
                 m = self.recruit_minister(post, min_age=48, max_age=60)
                 if post == POST_SHOUFU:
                     self._append_court_event(f"擢{m.name}入阁为首辅，以补台阁之虚。")
 
-    def _best_holder_of(self, posts):
-        """诸职在任者中能力最高者；同能力取本任更久者。返回 (minister, post)。"""
+    def _best_holder_of(self, posts, for_post=None):
+        """诸职在任者中能力最高者；同能力先取政绩著者，再取本任更久者。
+
+        for_post: 擢任目标职——仕途资历不足者不与选（如入阁须仕途满 20 年）。
+        """
         best = None
         for post in posts:
             m = self.get_post_holder(post)
             if m is None:
+                continue
+            if (
+                for_post is not None
+                and (self.year - m.entry_year) < self._min_career_before_post(for_post)
+            ):
                 continue
             tenure = self.year - m.post_since_year
             if best is None:
                 best = (m, post, tenure)
                 continue
             if m.ability > best[0].ability or (
-                m.ability == best[0].ability and tenure > best[2]
+                m.ability == best[0].ability
+                and (m.merit, tenure) > (best[0].merit, best[2])
             ):
                 best = (m, post, tenure)
         if best is None:
             return None
         return (best[0], best[1])
+
+    def _court_recall_mourner(self, post):
+        """起复：丁忧服阕/病愈/终养事竟的前朝旧臣，诏起原官（尚书缺专用）。
+
+        史称「起复」，仿夺情故事但不夺情——须服阕方可。返回 True 表示已补。
+        """
+        candidates = [
+            m for m in self.ministers
+            if m.is_alive and m.retired
+            and getattr(m, "recall_ready_year", 0)
+            and self.year >= m.recall_ready_year
+            and not getattr(m, "disgraced", False)
+            and not getattr(m, "available_local", False)
+            and m.age < 68
+            and m.ability >= 4
+            and (self.year - m.entry_year) >= self._min_career_before_post(post)
+        ]
+        if not candidates:
+            return False
+        candidates.sort(key=lambda m: (-m.ability, -m.merit, m.birth_year))
+        m = candidates[0]
+        prev_post_display = post_display(m.post)
+        m.retired = False
+        m.recall_ready_year = 0
+        m.post = post
+        m.post_since_year = self.year
+        self.court_posts[post] = m.id
+        self._open_post_term(m, post)
+        self._append_court_event(
+            f"起复前{prev_post_display}{m.name}，仍掌本部事。"
+        )
+        return True
 
     def _move_minister(self, m, from_post, to_post):
         self._close_post_term(m, from_post, "升迁")
@@ -606,6 +1037,9 @@ class CourtMixin:
         self.court_posts[to_post] = m.id
         m.post = to_post
         m.post_since_year = self.year
+        # 入阁者例加殿阁学士衔（已有着不改）
+        if to_post in ([POST_SHOUFU, POST_CIFU] + QUNFU_POSTS) and not m.dianGe:
+            m.dianGe = random.choice(DIANGE_NAMES)
         # 升入更高职时抬升能力门槛（不降）
         self._apply_post_ability_floor(m, to_post)
         self._open_post_term(m, to_post)

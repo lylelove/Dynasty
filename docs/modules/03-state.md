@@ -55,7 +55,24 @@
 
 ---
 
-## 4. 事件系统初值
+## 4. 朝廷与地方官状态
+
+| 变量 | 含义 |
+|------|------|
+| `ministers` | `Minister` 列表（朝臣，含已故/致仕） |
+| `next_official_id` | 朝臣与地方官共用 ID 计数（跨系统引用唯一可查） |
+| `court_posts` | `{官职: minister_id}`，None=虚位 |
+| `post_history` | 各职历任账（`shoufu_history` = `post_history["首辅"]`） |
+| `used_minister_shihao` | 已授朝臣谥号（一朝不重谥） |
+| `court_last_emperor_id` | 察觉换代用（新君或罢前朝首辅） |
+| `local_officials` | `LocalOfficial` 列表（两京一十三省总督/巡抚/藩臬/府尹/知府，含已故/致仕） |
+| `local_posts` | `{(region, post, seat): official_id}`，None=虚位；府级席位 seat=府名 |
+| `local_post_history` | 地方各职历任账 |
+| `used_local_shihao` | 已授地方官谥号（一朝不重谥） |
+
+---
+
+## 5. 事件系统初值
 
 | 变量 | 含义 |
 |------|------|
@@ -67,8 +84,12 @@
 
 ---
 
-## 5. 注意
+## 6. 注意
 
 - **重开一局**主要在 `gamemin_dynasty_new`（`dynasty_logic`）里清空，并不整段重跑 `init_game_state`；两者字段应保持语义一致。  
 - 改事件平衡：优先编辑本文件中的 `event_list` 条目数值。  
 - 状态与 UI 控件是分离的：状态在 mixins 改，显示靠 `update_ui` 读这些字段。
+<!-- 内臣（司礼监/东厂）：eunuchs / eunuch_posts / eunuch_post_history /
+     eunuch_last_emperor_id，重开三处同步，见 17-eunuch.md -->
+<!-- 科举：exam_sessions（历科账）/ scholars（登科录，含已释褐与卒者）/
+     next_exam_year / exam_last_emperor_id，重开三处同步，见 18-exam.md -->

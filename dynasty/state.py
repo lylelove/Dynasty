@@ -58,6 +58,7 @@ class GameStateMixin:
         self.used_person_names = set()
         self.used_nianhao = []
         self.used_zunhao = []
+        self.used_prince_shihao = set()  # 已授宗室谥（一朝尽量不重谥）
         self.initial_dynasty_hp = 100
         # 本帝在位国运轨迹（登基快照 + 峰值/谷值），供谥庙功绩评定
         self.reign_peak_dynasty_hp = 100
@@ -65,7 +66,8 @@ class GameStateMixin:
 
         # 朝廷（内阁 + 六部）——重开时须在 gamemin_dynasty_new() 同步重置
         self.ministers = []          # 所有朝臣（含已故/致仕），Minister 对象
-        self.next_minister_id = 1
+        # 朝臣与地方官共用同一 ID 计数：跨系统升迁/贬谪时引用唯一可查
+        self.next_official_id = 1
         self.court_posts = {}        # 官职名 -> minister id（None=虚位）
         # 各职历任：{post: [{mid, name, ability, start_year, end_year, exit}]}
         # shoufu_history 与 post_history["首辅"] 为同一列表引用
@@ -74,6 +76,36 @@ class GameStateMixin:
         self.shoufu_history = self.post_history[POST_SHOUFU]
         self.used_minister_shihao = set()  # 已授朝臣谥号（一朝不重谥）
         self.court_last_emperor_id = None  # 察觉换代用（新君或罢前朝首辅）
+
+        # 地方官（两京一十三省，下至知府）——重开时须在 gamemin_dynasty_new() 同步重置
+        self.local_officials = []          # 所有地方官（含已故/致仕/候擢），LocalOfficial 对象
+        self.local_posts = {}              # (region, post, seat) -> official id（None=虚位；府级席位 seat=府名）
+        # 各职历任：{(region, post, seat): [{mid, name, ability, province, post, seat, start_year, end_year, exit}]}
+        from dynasty.mixins.local_gov import empty_local_post_history
+        self.local_post_history = empty_local_post_history()
+        self.used_local_shihao = set()     # 已授地方官谥号
+
+        # 武官（五军都督府/九边总兵/锦衣卫）——重开时须在 gamemin_dynasty_new() 同步重置
+        self.military_officials = []       # 所有武官（含已故/去职），MilitaryOfficial 对象
+        self.military_posts = {}           # (station, post, index) -> official id（None=虚位）
+        # 各席历任：{(station, post, index): [{mid, name, ability, station, post, start_year, end_year, exit}]}
+        from dynasty.mixins.military import empty_military_post_history
+        self.military_post_history = empty_military_post_history()
+        self.used_military_shihao = set()  # 已授武臣谥号
+
+        # 内臣（司礼监/东厂）——重开时须在 gamemin_dynasty_new() 同步重置
+        self.eunuchs = []                  # 所有内臣（含已故/退闲），EunuchOfficial 对象
+        self.eunuch_posts = {}             # post -> eunuch id（None=虚位）
+        # 各席历任：{post: [{mid, name, ability, start_year, end_year, exit}]}
+        from dynasty.mixins.eunuch import empty_eunuch_post_history
+        self.eunuch_post_history = empty_eunuch_post_history()
+        self.eunuch_last_emperor_id = None  # 察觉换代用（新君处置前朝近侍）
+
+        # 科举（三年一科）——重开时须在 gamemin_dynasty_new() 同步重置
+        self.exam_sessions = []            # 历科记录：{year, time, chief, 三鼎甲, total, note, scholar_ids}
+        self.scholars = []                 # 登科录：全部进士（含已释褐/卒），Scholar 对象
+        self.next_exam_year = 1            # 下一科之年（三年一科，恩科可提前）
+        self.exam_last_emperor_id = None   # 察觉换代用（新君即位次年或开恩科）
 
         # Event System
         self.event_id = 0
@@ -86,7 +118,6 @@ class GameStateMixin:
             {"time": "", "event": "今年无事发生。", "emperor_hp_change": 0, "dynasty_hp_change": 0},
             {"time": "", "event": "风调雨顺，五谷丰登。", "emperor_hp_change": 1, "dynasty_hp_change": 3},
             {"time": "", "event": "天降祥瑞，国泰民安。", "emperor_hp_change": 1, "dynasty_hp_change": 4},
-            {"time": "", "event": "科举开科，广揽天下贤才。", "emperor_hp_change": 0, "dynasty_hp_change": 3},
             {"time": "", "event": "边关大捷，扬威海外。", "emperor_hp_change": 1, "dynasty_hp_change": 5},
             {"time": "", "event": "大兴土木，修建宫殿，劳民伤财。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
             {"time": "", "event": "黄河决堤，流民遍野，民不聊生。", "emperor_hp_change": -1, "dynasty_hp_change": -6},

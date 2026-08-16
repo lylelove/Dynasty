@@ -16,20 +16,20 @@ PAD_BOTTOM = 56    # 底部年号条 + X 轴刻度
 PX_PER_YEAR = 10   # 每年横向像素
 MIN_PLOT_W = 560
 
-# 古风配色（与 styles.py 主题呼应）
-COL_BG = QColor("#faf6ec")
-COL_PLOT_BG = QColor("#fffdf8")
-COL_GRID = QColor("#e3d5b8")
-COL_AXIS = QColor("#a67c3d")
-COL_LINE = QColor("#b83a32")
-COL_FILL = QColor(184, 58, 50, 26)
-COL_TEXT = QColor("#5c4030")
-COL_EMP_TEXT = QColor("#7a4e12")
-COL_SEG_A = QColor(196, 165, 116, 26)   # 皇帝分段交替底色
-COL_SEG_B = QColor(196, 165, 116, 0)
-COL_SEG_LINE = QColor(166, 124, 61, 130)
-COL_NIANHAO = QColor("#8b5a12")
-COL_NIANHAO_TICK = QColor(139, 90, 18, 110)
+# 配色（与 styles.py「素笺·墨印」主题呼应）
+COL_BG = QColor("#f3efe6")
+COL_PLOT_BG = QColor("#faf8f1")
+COL_GRID = QColor("#e7e0cf")
+COL_AXIS = QColor("#b6ac99")
+COL_LINE = QColor("#b03d2e")
+COL_FILL = QColor(176, 61, 46, 24)
+COL_TEXT = QColor("#6f675a")
+COL_EMP_TEXT = QColor("#8b8071")
+COL_SEG_A = QColor(168, 135, 74, 24)    # 皇帝分段交替底色
+COL_SEG_B = QColor(168, 135, 74, 0)
+COL_SEG_LINE = QColor(168, 135, 74, 130)
+COL_NIANHAO = QColor("#a8874a")
+COL_NIANHAO_TICK = QColor(168, 135, 74, 110)
 
 FONT_FAMILY = "KaiTi"
 
@@ -200,7 +200,7 @@ class FortuneChartWidget(QWidget):
         p.setPen(QPen(COL_SEG_LINE, 1, Qt.DotLine))
         p.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
         p.setPen(QPen(COL_LINE, 1.6))
-        p.setBrush(QBrush(QColor("#fff8e7")))
+        p.setBrush(QBrush(QColor("#faf8f1")))
         p.drawEllipse(QPointF(x, y), 4, 4)
 
         text = (f"{rec.get('time', '')}（国祚{rec['year']}年）　"
@@ -213,8 +213,8 @@ class FortuneChartWidget(QWidget):
         ty = rect.top() + 6 if y > rect.top() + th + 12 else y + 10
         tip = QRectF(tx, ty, tw, th)
         p.setPen(QPen(COL_AXIS, 1))
-        p.setBrush(QBrush(QColor(255, 253, 248, 235)))
-        p.drawRoundedRect(tip, 4, 4)
+        p.setBrush(QBrush(QColor(250, 248, 241, 240)))
+        p.drawRoundedRect(tip, 6, 6)
         p.setPen(COL_TEXT)
         p.drawText(tip, Qt.AlignCenter, text)
 
@@ -251,12 +251,13 @@ class FortuneChartDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
 
-        title = QLabel(f"— {dynasty_name} 朝 国 运 —" if dynasty_name else "— 国 运 —")
+        title = QLabel(f"{dynasty_name}朝国运" if dynasty_name else "国运")
         title.setObjectName("section_label")
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
 
         hint = QLabel("上标在位皇帝，下标年号更迭（▲ 为改元），移动鼠标查看逐年国运")
+        hint.setObjectName("hint_label")
         hint.setAlignment(Qt.AlignCenter)
         layout.addWidget(hint)
 

@@ -408,6 +408,8 @@ class HistoryPromptMixin:
                 lines.append(f"（中间 {dropped} 任从略。）")
                 continue
             m = self.get_minister_by_id(rec.get("mid"))
+            if m is None:
+                m = self.get_local_official_by_minister_id(rec.get("mid"))
             extras = []
             if m is not None and getattr(m, "quanchen", False):
                 extras.append("主少国疑之际威权震主")
@@ -436,6 +438,306 @@ class HistoryPromptMixin:
                 lines.append(
                     f"首辅{rec['name']}（材具：{self._ability_label(rec.get('ability'))}，"
                     f"在任 {years} 年，{exit_txt}{extra_txt}）"
+                )
+
+        # 当朝六部九卿一句带出（供各帝本纪写朝政时随手取用）
+        from dynasty.mixins.court import (
+            JIUQING_EXTRA_POSTS, SIX_MINISTRIES, post_display,
+        )
+        bench = []
+        for post in SIX_MINISTRIES + JIUQING_EXTRA_POSTS:
+            m = self.get_post_holder(post)
+            if m is not None:
+                bench.append(f"{post_display(post)}{m.name}")
+        if bench:
+            lines.append("")
+            lines.append("当朝六部九卿（本纪中可随文带出）：" + "、".join(bench))
+
+        # 内廷：司礼监批红之权（中叶后寺人用事，可作权宦素材）
+        from dynasty.mixins.eunuch import (
+            EUNUCH_POSTS, POST_ZHANGYIN, POST_DONGCHANG, eunuch_post_display,
+        )
+        inner = []
+        for post in EUNUCH_POSTS:
+            e = self.get_eunuch_post_holder(post)
+            if e is not None:
+                conduct = (
+                    "贪纵" if e.merit <= -2 else ("谨恪" if e.merit >= 2 else "平常")
+                )
+                inner.append(f"{eunuch_post_display(post)}{e.name}（{conduct}）")
+        if inner:
+            lines.append("内廷司礼监（掌批红，寺人勿使预政为佳）：" + "、".join(inner))
+        # 已故权宦（供「佞幸列传」取材）
+        fallen_quanhuan = [
+            e for e in getattr(self, "eunuchs", [])
+            if not e.is_alive and getattr(e, "quanhuan", False)
+        ]
+        if fallen_quanhuan:
+            names = "、".join(e.name for e in fallen_quanhuan[-5:])
+            lines.append(f"历朝权宦（可作佞幸传素材）：{names}。")
+
+    def _build_local_gov_section(self, lines):
+        """地方治理：总督与两京一十三省现任巡抚藩臬省会守臣的治绩简表，
+        及列郡循吏、历届巡抚政声著者，供「循吏列传」选用。"""
+        from dynasty.mixins.local_gov import (
+            PROVINCES, REGIONS, ZONGDU_AREAS, POST_ZONGDU, POST_XUNFU,
+            POST_BUZHENGSHI, POST_ANCHASHI, REGION_FU, REGION_SEAT,
+            fu_post, post_with_seat,
+        )
+        history = getattr(self, "local_post_history", None) or {}
+        if not history:
+            return
+
+        lines.append("")
+        lines.append("=" * 40)
+        lines.append(
+            "【六、地方治理（选用素材：可附「循吏列传」，亦可散入各帝本纪）】"
+        )
+
+        # 各总督辖区（跨省军务，例兼都宪衔）
+        for area in ZONGDU_AREAS:
+            zd = self.get_post_official(area, POST_ZONGDU, 0)
+            if zd is None:
+                lines.append(f"　总督{area}军务：（虚位，边备无统）")
+                continue
+            tenure = max(0, self.year - zd.post_since_year)
+            merit_txt = (
+                "边备修举" if zd.merit >= 3
+                else ("师老无功" if zd.merit <= -2 else "中平")
+            )
+            lines.append(
+                f"　总督{area}军务{zd.name}（兼右副都御史，材具："
+                f"{self._ability_label(zd.ability)}，任 {tenure} 年，{merit_txt}）"
+            )
+
+        # 两京一十三省现任巡抚 / 藩臬（两京直隶不设藩臬）/ 省会守臣；
+        # 列郡知府百三十余员不逐员开列，政声著者另辑于后
+        for region in REGIONS:
+            xunfu = self.get_post_official(region, POST_XUNFU, 0)
+            parts = []
+            if xunfu is not None:
+                tenure = max(0, self.year - xunfu.post_since_year)
+                merit_txt = (
+                    "治绩优著" if xunfu.merit >= 3
+                    else ("治绩平平" if xunfu.merit > -2 else "为政贪苛")
+                )
+                parts.append(
+                    f"巡抚{xunfu.name}（材具：{self._ability_label(xunfu.ability)}，"
+                    f"在任 {tenure} 年，{merit_txt}）"
+                )
+            else:
+                parts.append("巡抚（虚位）")
+            if region in PROVINCES:
+                for post in (POST_BUZHENGSHI, POST_ANCHASHI):
+                    o = self.get_post_official(region, post, 0)
+                    if o is not None:
+                        tenure = max(0, self.year - o.post_since_year)
+                        parts.append(
+                            f"{post}{o.name}（{self._ability_label(o.ability)}，任 {tenure} 年）"
+                        )
+            seat_fu = REGION_SEAT[region]
+            z = self.get_post_official(region, fu_post(seat_fu), seat_fu)
+            if z is not None:
+                tenure = max(0, self.year - z.post_since_year)
+                parts.append(
+                    f"{post_with_seat(fu_post(seat_fu), seat_fu)}{z.name}"
+                    f"（{self._ability_label(z.ability)}，任 {tenure} 年）"
+                )
+            lines.append(
+                f"　{region}（领{len(REGION_FU[region])}府）：{'，'.join(parts)}"
+            )
+
+        # 列郡循吏：材具上乘、任满三年且政绩著闻的现任守臣，择尤者八人
+        virtuous = []
+        for region in REGIONS:
+            for fu in REGION_FU[region]:
+                o = self.get_post_official(region, fu_post(fu), fu)
+                if o is None or o.ability < 7 or o.merit < 3:
+                    continue
+                if self.year - o.post_since_year < 3:
+                    continue
+                virtuous.append((o.merit, region, fu, o))
+        virtuous.sort(key=lambda x: -x[0])
+        if virtuous:
+            lines.append("")
+            lines.append("列郡循吏著声者（可作循吏列传素材）：")
+            for merit, region, fu, o in virtuous[:8]:
+                tenure = max(0, self.year - o.post_since_year)
+                lines.append(
+                    f"　{region}{post_with_seat(o.post, fu)}{o.name}"
+                    f"（材具：{self._ability_label(o.ability)}，任 {tenure} 年，"
+                    f"政绩累至 +{merit}）"
+                )
+
+        # 历届巡抚中治绩显著者（供「循吏列传」取材）
+        notable = []
+        for (prov, post, _idx), recs in history.items():
+            if post != POST_XUNFU:
+                continue
+            for rec in recs:
+                if not rec.get("exit"):
+                    continue
+                years = max(0, (rec.get("end_year") or self.year) - rec.get("start_year", 0))
+                if years >= 5 and rec.get("ability", 5) >= 6:
+                    notable.append((rec.get("start_year") or 0, prov, rec))
+        notable.sort(key=lambda x: -x[0])
+        if notable:
+            lines.append("")
+            lines.append("历届巡抚政声较著者（可作循吏列传素材）：")
+            shown = notable[:8]
+            for _, prov, rec in shown:
+                years = max(0, (rec.get("end_year") or self.year) - rec.get("start_year", 0))
+                exit_txt = rec.get("exit") or "在任"
+                from dynasty.mixins.local_gov import LOCAL_EXIT_LABELS
+                exit_txt = LOCAL_EXIT_LABELS.get(exit_txt, exit_txt)
+                lines.append(
+                    f"　{prov}巡抚{rec['name']}（在任 {years} 年，{exit_txt}，"
+                    f"材具：{self._ability_label(rec.get('ability'))}）"
+                )
+
+    def _build_military_section(self, lines):
+        """武臣：五军都督（同知）、九边总兵、各省都司与锦衣卫缇帅的将略军功，
+        供「武臣列传」选用。"""
+        from dynasty.mixins.military import (
+            BORDER_STATIONS, DUDU_COURTS, DUZHUI_PROVINCES, JINYIWEI_STATION,
+            POST_ZONGBING, POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUZHIHUISHI,
+            POST_JINYIWEI, MILITARY_EXIT_LABELS, military_post_display,
+        )
+        if not getattr(self, "military_posts", None):
+            return
+
+        lines.append("")
+        lines.append("=" * 40)
+        lines.append(
+            "【七、武臣（选用素材：可附「武臣列传」，亦可散入各帝本纪边事之中）】"
+        )
+
+        # 现任都督与同知
+        for court in DUDU_COURTS:
+            for post in (POST_ZUODUDU, POST_DUDUTONGZHI):
+                w = self.get_military_post_official(court, post, 0)
+                if w is None:
+                    lines.append(f"　{military_post_display(court, post)}：（虚位）")
+                    continue
+                tenure = max(0, self.year - w.post_since_year)
+                lines.append(
+                    f"　{military_post_display(court, post)}{w.name}"
+                    f"（将略：{self._ability_label(w.ability)}，任 {tenure} 年，"
+                    f"军功{'累著' if w.merit >= 3 else ('平平' if w.merit > -2 else '不振')}）"
+                )
+        # 各边总兵
+        for station in BORDER_STATIONS:
+            w = self.get_military_post_official(station, POST_ZONGBING, 0)
+            if w is None:
+                lines.append(f"　{station}总兵：（虚位，虏骑窥边）")
+                continue
+            tenure = max(0, self.year - w.post_since_year)
+            lines.append(
+                f"　{station}总兵{w.name}（将略：{self._ability_label(w.ability)}，"
+                f"镇守 {tenure} 年，军功{'累著' if w.merit >= 3 else ('平平' if w.merit > -2 else '不振')}）"
+            )
+        # 各省都指挥使（一省军政，概括一行）
+        duzhui = []
+        for prov in DUZHUI_PROVINCES:
+            w = self.get_military_post_official(prov, POST_DUZHIHUISHI, 0)
+            duzhui.append(
+                f"{prov}{w.name}" if w is not None else f"{prov}（虚位）"
+            )
+        if duzhui:
+            lines.append("　各省都指挥使（掌卫所军政）：" + "、".join(duzhui))
+        # 锦衣卫缇帅
+        jw = self.get_military_post_official(JINYIWEI_STATION, POST_JINYIWEI, 0)
+        if jw is None:
+            lines.append("　锦衣卫指挥使：（虚位，缉事无人）")
+        else:
+            tenure = max(0, self.year - jw.post_since_year)
+            conduct = (
+                "缉奸有功" if jw.merit >= 2
+                else ("办事平平" if jw.merit > -2 else "罗织苛察")
+            )
+            lines.append(
+                f"　锦衣卫指挥使{jw.name}（将略：{self._ability_label(jw.ability)}，"
+                f"任 {tenure} 年，{conduct}）"
+            )
+
+        # 殉国与名将（供「武臣列传」取材）
+        notable = []
+        history = getattr(self, "military_post_history", None) or {}
+        for key, recs in history.items():
+            for rec in recs or []:
+                exit_code = rec.get("exit") or ""
+                if exit_code not in ("战殁",) and not (
+                    rec.get("ability", 5) >= 7 and exit_code
+                ):
+                    continue
+                notable.append((rec.get("start_year") or 0, key, rec))
+        notable.sort(key=lambda x: -x[0])
+        if notable:
+            lines.append("")
+            lines.append("武臣之尤著者（可作武臣列传素材）：")
+            for _, key, rec in notable[:8]:
+                station, post, _ = key
+                exit_txt = MILITARY_EXIT_LABELS.get(rec.get("exit") or "", "") or "在任"
+                person = self.resolve_official_anywhere(rec.get("mid"))
+                shi_txt = f"，谥{person.shihao}" if (
+                    person is not None and not person.is_alive and person.shihao
+                ) else ""
+                lines.append(
+                    f"　{military_post_display(station, post)}{rec['name']}"
+                    f"（{exit_txt}{shi_txt}，将略：{self._ability_label(rec.get('ability'))}）"
+                )
+
+    def _build_exam_section(self, lines):
+        """科举：历科科份、主考、状元与取士之数，
+        供各帝本纪叙「开科取士」「科场案」之事取用。"""
+        sessions = getattr(self, "exam_sessions", None) or []
+        if not sessions:
+            return
+
+        lines.append("")
+        lines.append("=" * 40)
+        lines.append(
+            "【八、科举（选用素材：开科取士可随文带出，状元名士可立小传）】"
+        )
+        shown = list(sessions)
+        dropped = 0
+        max_shown = 60
+        if len(shown) > max_shown:
+            head = shown[: max_shown - 4]
+            dropped = len(shown) - max_shown
+            shown = head + [None] + shown[-4:]
+        for sess in shown:
+            if sess is None:
+                lines.append(f"（中间 {dropped} 科从略。）")
+                continue
+            note = sess.get("note") or ""
+            note_txt = f"，{note}" if note else ""
+            lines.append(
+                f"　{sess['label']}（{sess['time']}）：{sess['chief_txt']}知贡举，"
+                f"状元{sess['zhuangyuan']}，取士{sess['total']}人{note_txt}。"
+            )
+        # 登科进士之尤著者：科名才学俱高而入仕者（可作士林小传素材）
+        from dynasty.models import SCHOLAR_STATUS_APPOINTED
+        notable = []
+        for s in getattr(self, "scholars", []):
+            if s.status != SCHOLAR_STATUS_APPOINTED:
+                continue
+            if s.rank <= 3 or s.ability >= 9:
+                person = self.resolve_official_anywhere(s.id)
+                if person is not None and person.id != s.id:
+                    notable.append((s, person))
+        notable.sort(key=lambda sp: sp[0].exam_year)
+        if notable:
+            lines.append("")
+            lines.append("科第名臣之尤著者（可随文带出）：")
+            for s, person in notable[-8:]:
+                post_txt = getattr(person, "post", "")
+                prov = getattr(person, "province", "")
+                from dynasty.mixins.exam import scholar_rank_display
+                seat = f"{prov}{post_txt}" if prov else post_txt
+                lines.append(
+                    f"　{s.name}（{scholar_rank_display(s)}，才学："
+                    f"{self._ability_label(s.ability)}，今{seat}）"
                 )
 
     def _phase_summary(self):
@@ -483,6 +785,7 @@ class HistoryPromptMixin:
         lines.append(
             "2. 软演绎允许：性格、诏令细节、战场与宫廷情节——"
             "朝臣以【五、宰辅】所列首辅为准，可另虚构中下层官吏；"
+            "科举状元名士可以【八、科举】所列为据；"
             "须与各帝「史评」及国运盛衰方向一致。"
         )
         lines.append(
@@ -606,6 +909,15 @@ class HistoryPromptMixin:
 
         # —— 五、宰辅（选用素材）——
         self._build_court_section(lines)
+
+        # —— 六、地方治理（选用素材）——
+        self._build_local_gov_section(lines)
+
+        # —— 七、武臣（选用素材）——
+        self._build_military_section(lines)
+
+        # —— 八、科举（选用素材）——
+        self._build_exam_section(lines)
 
         # —— 收束：输出要求 ——
         lines.append("")

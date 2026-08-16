@@ -357,7 +357,7 @@ class FamilyMixin:
             6: 0.03, 7: 0.03, 8: 0.03,
         }
 
-        for p in self.people:
+        for p in list(self.people):
             if not p.is_alive or p.gender != "M":
                 continue
 
@@ -389,7 +389,11 @@ class FamilyMixin:
             if not is_emperor and len(existing_sons) >= son_cap:
                 continue
 
-            chance = 0.3 if is_emperor else rank_chance.get(p.title_rank, 0.03)
+            if is_emperor:
+                # 无子在朝，求嗣愈切：广选妃嫔以广皇嗣，免中道嗣绝
+                chance = 0.5 if not living_sons else 0.3
+            else:
+                chance = rank_chance.get(p.title_rank, 0.03)
             if dampen:
                 chance *= 0.5
 

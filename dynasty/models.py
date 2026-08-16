@@ -63,12 +63,14 @@ class Person:
         self.generation = generation # Generation distance from first emperor
         self.extinct = False # 绝嗣
         self.adopted_from = None # 过继来源（嗣父 ID）
+        # 保底享年（0=无）：遗腹子承统等天不绝嗣之君，登基重掷终年时取此下限
+        self.survival_floor = 0
         self.miaohao = "" # 庙号
         self.zunhao = "" # 尊号（风味化称谓）
 
 
 class Minister:
-    """朝臣：内阁大学士与六部尚书。独立于宗室 Person，无父系与爵位。"""
+    """朝臣：内阁大学士、六部尚书侍郎与九卿卿贰。独立于宗室 Person，无父系与爵位。"""
 
     def __init__(self, mid, name, birth_year, entry_year, post):
         self.id = mid
@@ -76,7 +78,7 @@ class Minister:
         self.birth_year = birth_year
         self.death_year = -1
         self.entry_year = entry_year        # 初仕之年（进士/释褐，早于尚书/入阁）
-        self.post = post                    # 现任官职（首辅/次辅/群辅/六部尚书）
+        self.post = post                    # 现任官职（首辅/次辅/群辅/尚书/侍郎/九卿）
         self.post_since_year = entry_year   # 现职就任之年（可与初仕年不同）
         self.ability = roll_ability()
         self.death_age = roll_minister_death_age()
@@ -85,4 +87,146 @@ class Minister:
         self.retired = False                # 致仕（含罢归）
         self.shihao = ""                    # 谥号（身后追谥，如「文正」；在世为空）
         self.quanchen = False               # 本任内已记过「权臣」纪事（防重复刷屏）
-        # 扩展点（V2）：faction 朋党、exam_rank 科举出身
+        self.merit = 0                      # 政绩（正=善政，负=劣政；影响升迁与谥号）
+        self.disgraced = False              # 曾以罪去职（罢/削职/赐死等；身后多不获谥）
+        self.recall_ready_year = 0          # 丁忧/病免/终养者可起复之年（0=不可起复）
+        self.jiaxian = ""                   # 三公三孤加衔（太师/太傅/…少保；虚衔）
+        self.zengguan = ""                  # 卒后赠官（三公三孤）
+        self.dianGe = ""                    # 殿阁名号（阁臣：中极殿/建极殿…大学士）
+        # 跨系统流动标记
+        self.available_local = False        # 罢黜/外放后可补地方职（贬谪通道）
+        self.from_local_official_id = None  # 由地方官升入朝堂的来源 ID
+        # 科举出身（如「某科状元」「某科二甲第五名」；非科第者为空）
+        self.exam_origin = ""
+        # 身份账：此人历次转任产生过的全部 id（跨系统反查用）
+        self.person_ids = {self.id}
+
+
+class LocalOfficial:
+    """地方官：总督、巡抚、布政使、按察使、府尹、知府等外任官。
+    独立于宗室 Person 与朝臣 Minister。"""
+
+    def __init__(self, oid, name, birth_year, entry_year, post, province, prefecture=""):
+        self.id = oid
+        self.name = name
+        self.birth_year = birth_year
+        self.death_year = -1
+        self.entry_year = entry_year        # 初仕之年（进士/释褐，早于任外职）
+        self.post = post                    # 现任官职（巡抚 / 布政使 / 按察使 / 府尹 / 知府）
+        self.province = province            # 政区（两京一十三省）
+        self.prefecture = prefecture or ""  # 所守之府（知府/府尹系具体府名；藩臬巡抚为空）
+        self.post_since_year = entry_year   # 现职就任之年（可与初仕年不同）
+        self.ability = roll_ability()
+        self.death_age = roll_minister_death_age()
+        self.age = 0
+        self.is_alive = True
+        self.retired = False                # 去职（致仕/罢/调离等）
+        self.shihao = ""                    # 谥号（身后追谥，如「文正」；在世为空）
+        self.merit = 0                      # 政绩（正=善政，负=劣政；影响升迁/罢黜）
+        # 候擢京朝：考绩卓异而征诣阙下者离任候缺，待朝堂虚位擢用
+        self.awaiting_court = False
+        self.awaiting_since_year = 0        # 入候擢池之年
+        # 跨系统流动标记
+        self.from_minister_id = None        # 由朝臣贬谪出守的来源 ID
+        self.promoted_to_court_id = None    # 升入朝堂后对应的 Minister ID
+        # 科举出身（如「某科状元」「某科二甲第五名」；非科第者为空）
+        self.exam_origin = ""
+        # 身份账：此人历次转任产生过的全部 id（跨系统反查用）
+        self.person_ids = {self.id}
+
+
+class MilitaryOfficial:
+    """武官：五军都督府左都督、九边总兵与锦衣卫指挥使。与文官系统互不转任。
+
+    ability 为「武略」（将略韬钤），merit 为「军功」（正=战功，负=丧师失地）。
+    """
+
+    def __init__(self, mid, name, birth_year, entry_year, post, station):
+        self.id = mid
+        self.name = name
+        self.birth_year = birth_year
+        self.death_year = -1
+        self.entry_year = entry_year        # 初隶行伍/武举出身之年
+        self.post = post                    # 现任官职（左都督 / 总兵官 / 指挥使）
+        self.station = station              # 驻地（都督府名 / 边镇名）
+        self.post_since_year = entry_year   # 现职就任之年（可与初仕年不同）
+        self.ability = roll_ability()
+        self.death_age = roll_minister_death_age()
+        self.age = 0
+        self.is_alive = True
+        self.retired = False                # 去职（老病/罢黜/降用等）
+        self.shihao = ""                    # 谥号（武臣以「武」「忠」字为首）
+        self.merit = 0                      # 军功
+        self.disgraced = False              # 曾以罪去职
+        self.is_military = True             # 类型标记（弹窗分派用）
+        self.jiaxian = ""                   # 三公三孤加衔（太保/少保等；勋戚武臣例得）
+        self.zengguan = ""                  # 卒后赠官（三公三孤）
+        # 身份账：武官不跨系统转任，但保持同构以便统一反查
+        self.person_ids = {self.id}
+
+
+def roll_eunuch_death_age():
+    """内臣终年：深宫保养得宜，少颠沛，50–84 而多高寿。"""
+    return 52 + math.floor(random.random() * 33)
+
+
+# 进士身份（候铨池内的风味称谓，随等第而异）
+SCHOLAR_STATUS_WAITING = "候铨"
+SCHOLAR_STATUS_APPOINTED = "释褐"
+SCHOLAR_STATUS_AGED_OUT = "老于候选"
+SCHOLAR_STATUS_DEAD = "卒"
+
+
+class Scholar:
+    """进士：三年一科殿试登科者。候铨待官，释褐后转任朝臣或地方官。
+
+    id 与文武官员共用 next_official_id 计数器；
+    person_ids 身份账与 Minister/LocalOfficial 跨系统反查同构。
+    一甲例授翰林（状元修撰、榜眼探花编修），二甲观政，三甲候铨。
+    """
+
+    def __init__(self, sid, name, birth_year, exam_year, tier, rank, origin):
+        self.id = sid
+        self.name = name
+        self.birth_year = birth_year
+        self.death_year = -1
+        self.exam_year = exam_year            # 及第之年（= 初仕之年起算）
+        self.tier = tier                      # 1/2/3 = 一甲/二甲/三甲
+        self.rank = rank                      # 总名次（1 状元 2 榜眼 3 探花）
+        self.origin = origin                  # 籍贯（行省名）
+        self.ability = roll_ability()
+        self.death_age = roll_minister_death_age()
+        self.age = exam_year - birth_year
+        self.is_alive = True
+        self.status = SCHOLAR_STATUS_WAITING
+        self.appoint_note = ""                # 释褐去向（如「释褐授浙江知县」）
+        # 身份账：释褐转任后新对象继承此账并追加新 id
+        self.person_ids = {self.id}
+
+
+class EunuchOfficial:
+    """内臣：司礼监掌印/秉笔太监与提督东厂太监。与文武官皆不互转。
+
+    ability 为「干办之才」，merit 为「贤否」（正=谨恪有劳，负=贪纵扰政）。
+    内臣身后不获文谥，故无 shihao；无子嗣宗族，不参与世系。
+    """
+
+    def __init__(self, eid, name, birth_year, entry_year, post):
+        self.id = eid
+        self.name = name
+        self.birth_year = birth_year
+        self.death_year = -1
+        self.entry_year = entry_year        # 入宫之年（净身入内廷，约 8–14 岁）
+        self.post = post                    # 现任职（掌印太监/秉笔太监一…/东厂太监）
+        self.post_since_year = entry_year   # 现职就任之年
+        self.ability = roll_ability()
+        self.death_age = roll_eunuch_death_age()
+        self.age = 0
+        self.is_alive = True
+        self.retired = False                # 退闲（告老/调南京/发凤阳守陵等）
+        self.merit = 0                      # 贤否
+        self.disgraced = False              # 曾以罪去职
+        self.quanhuan = False               # 本任内已记「权宦」纪事（防重复）
+        self.is_eunuch = True               # 类型标记（弹窗分派用）
+        # 身份账：内臣不跨系统转任，保持同构以便统一反查
+        self.person_ids = {self.id}

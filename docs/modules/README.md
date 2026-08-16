@@ -23,6 +23,10 @@ Dynasty/
 │       ├── succession.py   # 嫡长继承、储君、皇位继承
 │       ├── events.py       # 年度随机事件
 │       ├── emperor.py      # 皇帝寿命、庙谥、登基
+│       ├── local_gov.py    # 地方官（两京一十三省：总督/巡抚/藩臬/府尹/知府）自动演化
+│       ├── military.py     # 武官（都督府/九边总兵/都司/锦衣卫）自动演化
+│       ├── eunuch.py       # 内臣（司礼监/东厂）自动演化
+│       ├── exam.py         # 科举（三年一科取士/恩科/科场案/进士释褐）
 │       └── dynasty_logic.py# 国祚、开局、覆灭重置
 └── docs/modules/           # 本说明目录（各文件详见下文）
 ```
@@ -69,10 +73,13 @@ main.py
 | 6 | `gamemin_family_marriage_birth` | family | 婚配与生育 |
 | 7 | `update_crown_prince` | succession | 嫡长/代位 → 太子与世子 |
 | 8 | `gamemin_family_shihao_titles` | titles | 成年授爵、谥号、封爵继承/过继 |
-| 9 | `gamemin_court` | court | 朝廷演化：致仕/卒、递补拜相、权臣 |
-| 10 | `prune_unimportant_people` | family | 清理不重要人物 |
-| 11 | `dynasty_function_st` | dynasty_logic | 天下大势文案 |
-| 12 | `update_ui` | app | 刷新全部界面 |
+| 9 | `gamemin_court` | court | 朝廷演化：致仕/卒、递补拜相、起复、权臣 |
+| 10 | `gamemin_exam` | exam | 科举演化：到科开科、恩科/科场案、候铨池老化 |
+| 11 | `gamemin_local_gov` | local_gov | 地方演化：致仕/卒、考绩、候擢池、知府升巡抚 |
+| 12 | `gamemin_military` | military | 武备演化：边警战事、总兵升都督、降用 |
+| 13 | `prune_unimportant_people` | family | 清理不重要人物 |
+| 14 | `dynasty_function_st` | dynasty_logic | 天下大势文案 |
+| 15 | `update_ui` | app | 刷新全部界面 |
 
 主界面仅「自动运行」推进年份（无「继续」按钮）；换代无弹窗。
 
@@ -93,7 +100,11 @@ main.py
 | [11-dynasty-logic.md](./11-dynasty-logic.md) | `mixins/dynasty_logic.py` | 国祚与开局/重开 |
 | [12-app.md](./12-app.md) | `dynasty/app.py` | 主窗口与 UI |
 | [13-history-prompt.md](./13-history-prompt.md) | `mixins/history_prompt.py` | AI 国史提示词生成 |
-| [14-court.md](./14-court.md) | `mixins/court.py` | 朝廷（内阁+六部）自动演化 |
+| [14-court.md](./14-court.md) | `mixins/court.py` | 朝廷（内阁+六部+九卿）自动演化 |
+| [15-local-gov.md](./15-local-gov.md) | `mixins/local_gov.py` | 地方官（两京一十三省：总督/巡抚/藩臬/府尹/知府）自动演化 |
+| [16-military.md](./16-military.md) | `mixins/military.py` | 武官（都督府/九边总兵/都司/锦衣卫）自动演化 |
+| [17-eunuch.md](./17-eunuch.md) | `mixins/eunuch.py` | 内臣（司礼监/东厂）自动演化 |
+| [18-exam.md](./18-exam.md) | `mixins/exam.py` | 科举（三年一科取士/恩科/科场案/进士释褐） |
 
 ## 入口与兼容
 
@@ -112,5 +123,8 @@ main.py
 | 爵位等级与封号名 | `resources.py` 明制八等 + `mixins/titles.py` 命名 |
 | 庙号谥号规则 | `mixins/emperor.py` → `gamemin_shihao` |
 | 朝廷官职 / 权臣 / 朝臣谥号 | `mixins/court.py` 顶部常量与 `gamemin_court` |
+| 地方官职 / 考绩 / 民情事件 | `mixins/local_gov.py` 顶部常量与 `gamemin_local_gov` |
+| 武官官职 / 边警 / 武臣谥号 | `mixins/military.py` 顶部常量与 `gamemin_military` |
+| 科举节奏 / 取士规模 / 恩科概率 | `mixins/exam.py` 顶部常量与 `gamemin_exam` |
 | 界面布局 / 新 Tab | `app.py` → `setup_main_game_screen` |
 | 主题颜色 | `styles.py` → `apply_stylesheet` |
