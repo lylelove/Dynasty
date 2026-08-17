@@ -69,6 +69,10 @@ id 与文武官员共用 `next_official_id`；`person_ids` 身份账与
 **出身标签的传递**：`Minister.exam_origin` / `LocalOfficial.exam_origin`；
 地方官擢入朝堂（`_local_to_minister`）时随身份账一并继承，
 朝臣详情与地方官详情弹窗的「出身」行展示。
+**及第之年 `exam_year`**（V1.50）：释褐进士取 `Scholar.exam_year`，散进士
+回溯得科第者取对齐后的科年（荐举辟召者 None）——为朋党**同年网络与
+座主门生**之据（见 [19-party.md](./19-party.md)）；跨系统转任随人转移。
+不变量：凡有 `exam_origin` 者 `exam_year == entry_year`（必为某科之年）。
 
 **散进士回溯**（`roll_recruit_jinshi_origin(entry_year, birth_year, max_p)`）：
 每科取士二三百人而登科录只跟踪十余员，其余「散进士」不入账——补缺时

@@ -478,6 +478,147 @@ assert "【八、科举" in prompt, "history prompt should include 科举 sectio
 assert any(sess["zhuangyuan"] in prompt for sess in window.exam_sessions[-4:]), \
     "科举 section should list recent 状元 names"
 
+# 朋党：立党有年、成员真实、党魁在党、党籍不悬空、纪事入档
+from dynasty.mixins.party import (
+    PARTY_MAX_ACTIVE, PARTY_FIRST_YEAR, PARTY_MIN_MEMBERS,
+    PARTY_NAME_ROOTS, PARTY_STYLES, official_weight,
+)
+assert window.parties or window.year < PARTY_FIRST_YEAR + 20, \
+    "long-running dynasty should have seen parties form"
+active_parties = [p for p in window.parties if not p.disbanded]
+assert len(active_parties) <= PARTY_MAX_ACTIVE, "too many concurrent parties"
+# 朝廷演化在党争之后（补缺），官职变动会使势力账滞后一年，断言前先重算
+window._party_update_leaders_and_power()
+valid_party_ids = {p.id for p in active_parties}
+for p in window.parties:
+    assert p.name.endswith("党") and p.name[:-1] in PARTY_NAME_ROOTS, \
+        f"unknown party name: {p.name}"
+    assert p.style in PARTY_STYLES, f"unknown party style: {p.style}"
+    assert p.founded_year >= PARTY_FIRST_YEAR, f"{p.name} founded too early"
+    if p.disbanded:
+        assert p.disbanded_year is not None, "disbanded party should record the year"
+        continue
+    members = window.party_members(p.id, active_only=True)
+    assert len(members) >= PARTY_MIN_MEMBERS, f"{p.name} should keep min members or disband"
+    assert all(o.party_id == p.id for o in members)
+    assert p.power == sum(official_weight(o) * o.ability for o in members), \
+        f"{p.name} power should equal sum of member powers"
+    if p.leader_id is not None:
+        leader = window.resolve_official_anywhere(p.leader_id)
+        assert leader is not None and getattr(leader, "party_id", None) == p.id, \
+            f"{p.name} leader should be a party member"
+        assert not hasattr(leader, "province"), "party leader should be a court official"
+# 党籍不悬空：任何官员的 party_id 必指向现存党（解散即褫籍）
+for o in window.ministers + window.local_officials:
+    if o.party_id is not None:
+        assert o.party_id in valid_party_ids, \
+            f"{o.name} carries stale party_id {o.party_id}"
+# 党争纪事入档且格式完备；要事流入天下纪事
+assert window.party_events, "party events should be recorded"
+for ev in window.party_events[-30:]:
+    assert ev.get("time") and ev.get("event"), "party event rows should carry time/text"
+    if ev.get("party_id") is not None:
+        assert window.get_party_by_id(ev["party_id"]) is not None
+assert any(
+    ("党" in e.get("event", "") and ("朋" in e["event"] or "狱" in e["event"] or "逐" in e["event"]))
+    for e in events
+), "chronicle should record notable party strife"
+# 国史提示词含朋党节
+if window.parties:
+    prompt = window.build_history_prompt()
+    assert "【九、朋党" in prompt, "history prompt should include 朋党 section"
+    assert any(p.name in prompt for p in window.parties), \
+        "朋党 section should list party names"
+
+# ===== 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德（V1.50 新系统）=====
+from dynasty.mixins.dimensions import DIM_NAMES, DIM_BASE, DIM_FORTUNE_FACTORS
+# 四维取值合法且逐年入账（国运点位带 dims 快照）
+for name in DIM_NAMES:
+    assert 0.0 <= window.get_dim(name) <= 100.0, f"dim {name} out of range"
+assert window.dynasty_hp_history, "fortune history should exist"
+for pt in window.dynasty_hp_history[-5:]:
+    assert set(pt.get("dims", {}).keys()) == set(DIM_NAMES), \
+        "fortune history points should snapshot all four dims"
+# 财赋维与国库折算一致（finance.py 口径：20 + treasury/8，夹 0–100）；
+# 亡国后 finance 不再结算而外患犹可动库银，故只对局中校验折算、亡后查值域
+if window.ongame:
+    expected_caifu = max(0.0, min(100.0, 20.0 + window.treasury / 8.0))
+    assert abs(window.get_dim("财赋") - expected_caifu) < 0.01, \
+        "财赋 dim should track the treasury"
+assert 0.0 <= window.get_dim("财赋") <= 100.0
+# 国势四维对国运的牵动为有限量（线性项 + 深度崩坏超线性罚的上界）
+from dynasty.mixins.dimensions import DIM_COLLAPSE_LEVEL, DIM_COLLAPSE_PENALTY
+_fortune_bound = (
+    sum(DIM_FORTUNE_FACTORS.values()) * DIM_BASE
+    + len(DIM_NAMES) * DIM_COLLAPSE_LEVEL * DIM_COLLAPSE_PENALTY
+)
+assert abs(window.dims_fortune_delta()) <= _fortune_bound + 1e-9
+
+# 财赋系统：国库非负、宗禄军饷已入度支、亏空连锁有据
+assert window.treasury >= 0.0, "treasury should never go negative"
+assert isinstance(window.last_fiscal_net, float)
+if window.mine_tax_active:
+    assert window.mine_tax_year <= window.year, "mine tax year should be in the past"
+
+# 流寇：兵势与状态合法；若已破京则终局缘由为民变
+from dynasty.models import (
+    REBEL_STATUS_ACTIVE, REBEL_STATUS_EXTERMINATED,
+    REBEL_STATUS_AMNESTY, REBEL_STATUS_COLLAPSED,
+)
+_VALID_REBEL_STATUS = {
+    REBEL_STATUS_ACTIVE, REBEL_STATUS_EXTERMINATED,
+    REBEL_STATUS_AMNESTY, REBEL_STATUS_COLLAPSED,
+}
+for r in window.rebels:
+    assert r.status in _VALID_REBEL_STATUS, f"unknown rebel status {r.status}"
+    assert r.leader_name and r.region and r.banner
+    if r.status == REBEL_STATUS_ACTIVE:
+        assert 0.0 < r.strength <= 120.0
+    else:
+        assert r.end_year is not None
+
+# 外患：草原兵势有界；可汗名号非空字符串
+assert 10.0 <= window.steppe_strength <= 100.0, "steppe strength out of range"
+assert isinstance(window.steppe_khan, str)
+
+# 后妃外戚：今上有后、史册有据、外戚名单良构
+assert window.empress_name, "an empress should have been enthroned"
+assert window.empress_name in window.emperor_empress.values()
+for w in window.waiqi:
+    assert w.get("name") and w.get("relation")
+    assert 0.0 <= w.get("power", 0.0) <= 100.0
+# 帝德：幼帝登基者亲政后教育已结算；怠政计数有界
+assert isinstance(window.minor_accession, bool)
+assert isinstance(window.reclusion_years, int) and window.reclusion_years >= 0
+if window.minor_accession and window.emperor_age >= 20:
+    assert window.education_done, "minor emperor should settle education at majority"
+
+# 党争深化：科第出身者的及第年必须与初仕年一致（同年网络之据）
+for o in window.ministers + window.local_officials:
+    if getattr(o, "exam_origin", ""):
+        assert getattr(o, "exam_year", None) == o.entry_year, \
+            f"{o.name} exam_year {getattr(o, 'exam_year', None)} != entry {o.entry_year}"
+    else:
+        assert getattr(o, "exam_year", None) is None, \
+            f"{o.name} without exam origin should carry no exam_year"
+# 京察有账且不超前
+assert window.last_jingcha_year <= window.year
+# 阉党标记只在现存党上
+assert all(
+    isinstance(getattr(p, "eunuch_allied", False), bool)
+    for p in window.parties
+)
+
+# 亡国缘由与国史提示词
+if window.dynasty_die:
+    assert window.dynasty_fall_reason in {"天命", "绝嗣", "民变", "边衅"}, \
+        f"unknown fall reason {window.dynasty_fall_reason!r}"
+    prompt = window.build_history_prompt()
+    assert "亡国缘由" in prompt, "history prompt should state the fall reason"
+if window.rebels or window.steppe_khan:
+    prompt = window.build_history_prompt()
+    assert "【十、流寇与边患" in prompt, "history prompt should include crisis section"
+
 print(f"Passed: ran to year {window.year}, dynasty "
       f"{'ended' if window.dynasty_die else 'still standing'}, "
       f"{len(window.listjson)} emperors recorded, "
@@ -485,7 +626,12 @@ print(f"Passed: ran to year {window.year}, dynasty "
       f"{len(window.ministers)} ministers, {len(window.shoufu_history)} 首辅, "
       f"{len(window.local_officials)} 地方官, {len(window.military_officials)} 武臣, "
       f"{len(window.eunuchs)} 内臣, "
-      f"{len(window.exam_sessions)} 科, {len(window.scholars)} 进士")
+      f"{len(active_parties)} 党（历 {len(window.parties)} 党）, "
+      f"{len(window.exam_sessions)} 科, {len(window.scholars)} 进士, "
+      f"{len(window.rebels)} 股义军, "
+      f"国库 {window.treasury:.0f} 万两, "
+      f"四维 {'/'.join(f'{window.get_dim(n):.0f}' for n in DIM_NAMES)}"
+      + (f"，亡于「{window.dynasty_fall_reason}」" if window.dynasty_die else ""))
 
 # 重开路径：朝廷清空
 window.gamemin_dynasty_new()
@@ -521,10 +667,79 @@ assert window.exam_sessions == [] and window.scholars == [], \
     "restart should reset the exam system"
 assert window.next_exam_year == 1 and window.exam_last_emperor_id is None, \
     "restart should reset exam bookkeeping"
+# 重开路径：朋党清空
+assert window.parties == [] and window.party_events == [], \
+    "restart should reset the party system"
+assert window.next_party_id == 1 and window.used_party_names == set(), \
+    "restart should reset party bookkeeping"
+assert window.party_last_found_year == 0 and window.party_last_emperor_id is None, \
+    "restart should reset party tracking"
 # 重开路径：宗室谥号簿与明君保底标记清空
 assert getattr(window, "used_prince_shihao", None) == set(), \
     "restart should reset prince shihao bookkeeping"
 assert getattr(window, "_reign_mingjun_floor_used", None) is False, \
     "restart should reset the brilliant-ruler floor flag"
 assert window.d_time == "", "restart should clear the yearly event snapshot"
+# 重开路径：国势四维/财赋/流寇/外患/后妃/帝德清空
+assert window.dims == {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}, \
+    "restart should reset the four dims"
+assert window.event_chain_flags == {} and window.treasury == 800.0
+assert window.deficit_years == 0 and not window.mine_tax_active
+assert window.rebels == [] and window.next_rebel_id == 1
+assert window.steppe_khan == "" and 10.0 <= window.steppe_strength <= 40.0
+assert not window.wokou_active
+assert window.empress_name == "" and window.waiqi == [] and window.consort_names == []
+assert window.emperor_empress == {} and not window.dowager_alive
+assert not window.minor_accession and window.education_done
+assert window.reclusion_years == 0 and not window.emperor_reclusive
+assert window.last_jingcha_year == -6 and window.dynasty_fall_reason == ""
+
+# ===== 存档/读档：整局回环（新开局短跑 → 存 → 读 → 再跑三年）=====
+import json as _json
+window.dynasty_input.setText("周")
+window.emperor_input.setText("郭威")
+window.year_number_input.setText("显德")
+window.start_game_from_ui()
+for _ in range(40):
+    if not window.ongame:
+        break
+    window.gamemin()
+assert window.ongame and window.year >= 30, "fresh dynasty should survive 40 years"
+
+saved_year = window.year
+saved_people = len(window.people)
+saved_empress = window.empress_name
+saved_treasury = window.treasury
+saved_events = len(window.event_happened)
+payload = window.build_save_payload()
+payload = _json.loads(_json.dumps(payload))  # 经真实 JSON 序列化回环
+window.apply_save_payload(payload)
+# 还原后：引用别名与索引缓存就绪
+assert window.shoufu_history is window.post_history["首辅"], \
+    "load should re-alias shoufu_history"
+assert window.year == saved_year and len(window.people) == saved_people
+assert window.empress_name == saved_empress and window.treasury == saved_treasury
+assert len(window.event_happened) == saved_events
+assert window.get_person_by_id(window.current_emperor_pid) is not None, \
+    "load should rebuild people_by_id index"
+# 读档后继续推进三年：系统照常演化
+for _ in range(3):
+    if not window.ongame:
+        break
+    window.gamemin()
+assert window.year == saved_year + 3, "loaded dynasty should keep stepping years"
+# 对象引用保序：朋党成员桶与官员名录为同一批实例
+if window.parties:
+    window._party_rebuild_buckets()
+    some_official = next(
+        (o for o in window.ministers if o.party_id is not None), None
+    )
+    if some_official is not None:
+        bucket = window._party_buckets.get(some_official.party_id)
+        assert bucket and any(o is some_official for o in bucket["all"]), \
+            "party buckets should share instances with the minister roster"
+
+print(f"Save/load roundtrip OK: year {saved_year} → {window.year}, "
+      f"{saved_people} people, empress {saved_empress or '（无）'}, "
+      f"treasury {saved_treasury:.0f} 万两")
 sys.exit(0)

@@ -68,6 +68,15 @@ class EventsMixin:
 
         self.record_current_year_for_nianhao()
 
+        # 事件连锁与四维联动：set/clear 旗标（流民/河患/邪教诸链条的开关）
+        evt = self.event_list[self.event_id]
+        if evt.get("set_flag"):
+            self.event_chain_flags[evt["set_flag"]] = True
+        if evt.get("clear_flag"):
+            self.event_chain_flags.pop(evt.get("clear_flag"), None)
+        for dim, delta in (evt.get("dim_change") or {}).items():
+            self.bump_dim(dim, delta)
+
         # 上尊号礼：治世或大功之年，群臣或请加尊号（受则号增一段，辞则称颂）
         zunhao_text = self.try_offer_zunhao()
         if zunhao_text:
@@ -79,7 +88,49 @@ class EventsMixin:
             })
 
     def event_id_chose(self):
-        self.event_id = random.randrange(len(self.event_list))
+        """条件化加权抽取：事件可带 weight/hp_min/hp_max/dim_min/dim_max/need_flag。
+
+        - weight：抽取权重（默认 1，均匀；稀释用的「无事」条目即 1）
+        - hp_min / hp_max：国运门槛（盛衰阶段解锁事件池）
+        - dim_min / dim_max：国势四维门槛（{维名: 阈值}；min 须≥、max 须≤）
+        - need_flag：须先经 set_flag 事件点燃连锁（如「流民」）方 eligible
+        无一 eligible 时退回均匀抽取（无事条目永 eligible，实不至此）。
+        """
+        eligible = []
+        weights = []
+        for idx, evt in enumerate(self.event_list):
+            if not self._event_eligible(evt):
+                continue
+            eligible.append(idx)
+            weights.append(float(evt.get("weight", 1)))
+        if not eligible:
+            self.event_id = random.randrange(len(self.event_list))
+            return
+        total = sum(weights)
+        r = random.random() * total
+        acc = 0.0
+        for idx, w in zip(eligible, weights):
+            acc += w
+            if r <= acc:
+                self.event_id = idx
+                return
+        self.event_id = eligible[-1]
+
+    def _event_eligible(self, evt):
+        hp = self.dynasty_hp
+        if "hp_min" in evt and hp < evt["hp_min"]:
+            return False
+        if "hp_max" in evt and hp > evt["hp_max"]:
+            return False
+        for dim, threshold in (evt.get("dim_min") or {}).items():
+            if self.get_dim(dim) < threshold:
+                return False
+        for dim, threshold in (evt.get("dim_max") or {}).items():
+            if self.get_dim(dim) > threshold:
+                return False
+        if evt.get("need_flag") and not self.event_chain_flags.get(evt["need_flag"]):
+            return False
+        return True
 
     def event_change(self):
         evt = self.event_list[self.d_event_id]

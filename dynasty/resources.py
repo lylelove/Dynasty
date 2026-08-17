@@ -96,6 +96,22 @@ class ResourcesMixin:
         self.zibei_name_chars_male = list(dict.fromkeys(self.zibei_name_chars_male))
         self.emperor_firstname_list = "".join(self.tang_surnames)
 
+        # 女名库（后妃之制见 harem.py：册后纳妃取名用；不参与宗室男系世系）
+        self.tang_female_given_single = list(dict.fromkeys(list(
+            "兰蕙芷若英华芳菲婷婉柔静姝妙仪令仪徽音婵娟娟娥妩嫣熙柔"
+            "贞静淑慎温惠端庄敏慧巧慧令淑婉仪月华云鬓玉奴雪衣"
+        )))
+        self.tang_female_given_double = list(dict.fromkeys([
+            "丽华", "令仪", "徽音", "淑慎", "婵娟", "芳菲", "婷婷", "婉柔", "静姝", "妙仪",
+            "月华", "云英", "玉真", "雪芳", "素馨", "琼华", "瑶芳", "兰英", "蕙心", "芷兰",
+            "若英", "芳华", "淑仪", "惠穆", "温嘉", "端静", "敏慧", "巧倩", "盼兮", "窈窕",
+            "采薇", "采蘩", "燕婉", "柔嘉", "懿德", "茂德", "昌容", "朝云", "暮雨", "湘君",
+        ]))
+        # 字辈后接的名用字（女；字辈诗本为男系所设，女名偶用之备无碍）
+        self.zibei_name_chars_female = list(dict.fromkeys(list(
+            "兰蕙芷若英华芳菲婷婉柔静姝妙仪令仪徽音婵娟娟娥嫣淑惠温端庄敏慧巧"
+        )))
+
         # 明制宗藩八等（亲王 → 奉国中尉）
         # 亲王/郡王皆称「某王」（如秦王、永兴王）；将军中尉为职名，无封号
         self.rank_suffix_map = {

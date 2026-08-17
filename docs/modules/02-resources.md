@@ -17,7 +17,7 @@
 | `tang_surnames` | 姓氏列表（去重保序） |
 | `zibei_options` | 字辈诗备选（每字一代） |
 | `tang_male_given_single` / `double` | 男名单字/双字库 |
-| `tang_female_given_single` / `double` | 女名库 |
+| `tang_female_given_single` / `double` | 女名单字/双字库（册后纳妃取名，见 [24-harem.md](./24-harem.md)） |
 | `zibei_name_chars_male` / `female` | 字辈后第二字用字 |
 | `emperor_firstname_list` | 姓氏拼接串（兼容旧逻辑） |
 

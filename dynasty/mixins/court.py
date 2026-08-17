@@ -233,6 +233,10 @@ class CourtMixin:
         if mid is None:
             return []
         m = self.get_minister_by_id(mid)
+        if m is None:
+            # 历任账里的旧 id：罢黜→贬谪地方→再擢回朝堂等转任会换新 id，
+            # 须按身份账反查现任对象，否则起复后的任期会从履历中丢失
+            m = self.get_any_official_by_person_ids({mid})
         ids = set(getattr(m, "person_ids", {mid})) if m is not None else {mid}
         terms = []
         hist_all = getattr(self, "post_history", None) or {}
@@ -343,6 +347,9 @@ class CourtMixin:
         m.merit = getattr(o, "merit", 0)
         m.from_local_official_id = o.id
         m.exam_origin = getattr(o, "exam_origin", "")
+        m.exam_year = getattr(o, "exam_year", None)
+        # 党籍随人转移（朋党跨朝堂/地方不因转任而脱党）
+        m.party_id = getattr(o, "party_id", None)
         o.promoted_to_court_id = m.id
         # 身份账：继承原地方官历次 id（含其贬谪来源），保证跨系统任意反查
         m.person_ids = set(getattr(o, "person_ids", {o.id})) | {m.id}
@@ -427,6 +434,8 @@ class CourtMixin:
             post,
         )
         m.exam_origin = exam_origin
+        # 科第渊源：得科第者 entry_year 已对齐科年（同年网络之据，见 party.py）
+        m.exam_year = entry_year if exam_origin else None
         if post in ([POST_SHOUFU, POST_CIFU] + QUNFU_POSTS):
             m.dianGe = random.choice(DIANGE_NAMES)
         self._apply_post_ability_floor(m, post)

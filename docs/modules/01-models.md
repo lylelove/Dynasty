@@ -98,4 +98,15 @@ Person  ←  family 创建/查询/婚育
   `ability` 为武略、`merit` 为军功，另含 `jiaxian`/`zengguan`（太保/少保等）。
 - `EunuchOfficial`：司礼监掌印/秉笔太监与东厂提督，`ability` 为干才、`merit` 为
   贤否；入宫约 8–14 岁（`entry_year`），身后不谥。
+- `Minister`/`LocalOfficial` 另有 `exam_year`（及第之年；荐举辟召者 None）：
+  朋党**同年网络与座主门生**之据（见 [19-party.md](./19-party.md)），
+  不变量：凡有 `exam_origin` 者 `exam_year == entry_year`。
+- `Party` 另有 `eunuch_allied` / `eunuch_allied_year`（附阉标记，见 [19-party.md](./19-party.md)）。
 - 两者共享 `roll_ability` 与 `roll_minister_death_age`（50–84）。
+
+## 5. 类 `RebelArmy`（V1.50）
+
+流寇义军（见 [22-rebellion.md](./22-rebellion.md)）：渠帅姓名/材具、蜂起之地、
+旗号、兵势（0–120）、状态（猖獗/剿灭/受抚/星散）。独立于官员系统
+（不入 `next_official_id` 计数，无谥无仕途）；首领或取自落第老儒
+（`Scholar.status=老于候选` 者）。

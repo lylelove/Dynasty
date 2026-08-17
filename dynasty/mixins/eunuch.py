@@ -321,7 +321,11 @@ class EunuchMixin:
             tenure = self.year - zy.post_since_year
             if (
                 not zy.quanhuan
-                and self.emperor_ab <= QUANHUAN_EMPEROR_AB_MAX
+                and (
+                    self.emperor_ab <= QUANHUAN_EMPEROR_AB_MAX
+                    # 帝深居禁中（怠政，见 emperor.py 帝德）：章奏尽付批红，权宦易炽
+                    or getattr(self, "emperor_reclusive", False)
+                )
                 and zy.ability >= QUANHUAN_ZHANGYIN_AB_MIN
                 and tenure >= QUANHUAN_MIN_TENURE
                 and random.random() < 0.15

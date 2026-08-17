@@ -101,11 +101,72 @@ class GameStateMixin:
         self.eunuch_post_history = empty_eunuch_post_history()
         self.eunuch_last_emperor_id = None  # 察觉换代用（新君处置前朝近侍）
 
+        # 朋党（党争）——重开时须在 gamemin_dynasty_new() 同步重置
+        # 成员归属记在官员 party_id 上（跨系统转任随人转移），此处存党派沿革
+        self.parties = []                  # 所有党派（含已散），Party 对象
+        self.next_party_id = 1
+        self.party_events = []             # 党争纪事：{time, year, party_id, party, event}
+        self.used_party_names = set()      # 已用党名（一朝不重名）
+        self.party_last_found_year = 0     # 上次立党之年（间隔控制）
+        self.party_last_emperor_id = None  # 察觉换代用（新君清算/抑党）
+        # 成员桶（年内两次单遍扫描的缓存，见 party.py；避免逐年反复全量扫描）
+        self._party_buckets = {}
+        self._party_unaffiliated = []
+
         # 科举（三年一科）——重开时须在 gamemin_dynasty_new() 同步重置
         self.exam_sessions = []            # 历科记录：{year, time, chief, 三鼎甲, total, note, scholar_ids}
         self.scholars = []                 # 登科录：全部进士（含已释褐/卒），Scholar 对象
         self.next_exam_year = 1            # 下一科之年（三年一科，恩科可提前）
         self.exam_last_emperor_id = None   # 察觉换代用（新君即位次年或开恩科）
+
+        # ===== 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德（重开时须同步重置）=====
+        # 国势四维：民力/吏治/军备/财赋，各 0–100，60 为中平；国运受其牵动
+        # （见 mixins/dimensions.py；「财赋」一维由国库存银折算，见 mixins/finance.py）
+        self.dims = {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}
+        # 事件连锁旗标：{旗标名: True}（如「河患」「流民」，条件事件的开关）
+        self.event_chain_flags = {}
+
+        # 财赋系统（mixins/finance.py）：国库存银（万两）与亏空连锁
+        self.treasury = 800.0            # 国库存银
+        self.last_fiscal_net = 0.0       # 上年度净入（万两，展示用）
+        self.deficit_years = 0           # 连续亏空之年
+        self.mine_tax_active = False     # 矿监税使在征
+        self.mine_tax_year = 0           # 开征之年
+        self._extra_tax_active = False   # 加派在征（亏空连锁，见 finance.py）
+        self._war_cost_this_year = 0.0   # 本年临时军费（边警剿饷，foreign/rebellion 累入）
+
+        # 流寇义军（mixins/rebellion.py）
+        self.rebels = []                 # 所有义军（含已了结），RebelArmy 对象
+        self.next_rebel_id = 1
+        self.rebel_last_rise_year = 0    # 上次蜂起之年（间隔控制）
+
+        # 外患（mixins/foreign.py）：草原兵势与倭警
+        self.steppe_khan = ""            # 草原可汗名号（空=诸部离散）
+        self.steppe_strength = 30.0      # 草原兵势 0–100
+        self.steppe_unify_not_before = 40  # 下次「草原一统」最早之年
+        self.wokou_active = False        # 倭警
+        self.tributary_names = ["高丽", "安南", "琉球", "占城", "暹罗", "爪哇", "真腊", "苏禄", "渤泥"]
+
+        # 后妃外戚（mixins/harem.py）
+        self.empress_name = ""           # 今皇后
+        self.consort_names = []          # 诸妃（姓名）
+        self.dowager_name = ""           # 太后（先帝后在世则记名）
+        self.dowager_alive = False
+        self.waiqi = []                  # 外戚 [{name, relation, power, alive, jue}]
+        self.harem_last_emperor_id = None  # 察觉换代用（册后/清算外戚）
+        self.emperor_empress = {}        # {emperor_id: 皇后名}（史册用）
+
+        # 帝德（幼帝教育 / 怠政堕落，见 emperor.py 与 harem.py）
+        self.minor_accession = False     # 本帝以幼冲登基（<14 岁）
+        self.education_done = True       # 亲政教育已结算
+        self.reclusion_years = 0         # 声色高位连续之年（堕落计数）
+        self.emperor_reclusive = False   # 深居禁中（怠政状态，权宦易炽）
+
+        # 京察（mixins/party.py 党争深化）：六年一察，上次京察之年
+        self.last_jingcha_year = -6
+
+        # 亡国缘由（""=未亡；天命/绝嗣/民变/边衅，供结束界面与国史提示词）
+        self.dynasty_fall_reason = ""
 
         # Event System
         self.event_id = 0
@@ -167,7 +228,79 @@ class GameStateMixin:
             {"time": "", "event": "民间结社聚众抗税，郡守开仓安抚后事态稍平。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
             {"time": "", "event": "名医献治疫方，太医院编成《时气要略》颁行诸道。", "emperor_hp_change": 1, "dynasty_hp_change": 4},
             {"time": "", "event": "流寇余部转掠江淮，州县闭城自守，商旅断绝。", "emperor_hp_change": -1, "dynasty_hp_change": -6},
+            # ===== 条件事件（国势四维门槛/连锁旗标，见 events.py 与 dimensions.py）=====
+            # 键：weight 权重；hp_min/hp_max 国运门槛；dim_min/dim_max 四维门槛
+            #（{维名: 阈值}，dim_min 须≥、dim_max 须≤）；set_flag/clear_flag/need_flag 连锁
+            # 盛世之庆（四维皆高方见）
+            {"time": "", "event": "府库充盈，太仓粟陈不可食，诏减天下租赋三之一。", "emperor_hp_change": 1, "dynasty_hp_change": 3,
+             "dim_min": {"财赋": 75}, "dim_change": {"民力": 3}},
+            {"time": "", "event": "四夷宾服，诸蕃请开互市，边尘不惊者数岁。", "emperor_hp_change": 1, "dynasty_hp_change": 3,
+             "dim_min": {"军备": 65}},
+            {"time": "", "event": "计典澄明，郡县晏然，吏治之肃为开国以来所未有。", "emperor_hp_change": 0, "dynasty_hp_change": 2,
+             "dim_min": {"吏治": 70}, "dim_change": {"吏治": 2}},
+            # 末世之象（民力凋敝方见，可引出流民连锁）
+            {"time": "", "event": "关中大饥，人相食，监门者鬻男女于市。", "emperor_hp_change": -1, "dynasty_hp_change": -4,
+             "dim_max": {"民力": 25}, "dim_change": {"民力": -5}, "set_flag": "流民"},
+            {"time": "", "event": "流民聚啸山林，劫掠州县，官军不能制。", "emperor_hp_change": -1, "dynasty_hp_change": -4,
+             "need_flag": "流民", "dim_change": {"民力": -3, "军备": -1}},
+            {"time": "", "event": "赤地千里，井邑萧条，饥民相率去其乡。", "emperor_hp_change": -1, "dynasty_hp_change": -3,
+             "dim_max": {"民力": 30}, "dim_change": {"民力": -4}},
+            {"time": "", "event": "妖教惑众，夜聚晓散，愚民争附之，有司捕治不能绝。", "emperor_hp_change": -1, "dynasty_hp_change": -2,
+             "dim_max": {"吏治": 35}, "set_flag": "邪教"},
+            {"time": "", "event": "官军大举入山搜剿，妖巢一空，胁从尽散。", "emperor_hp_change": 0, "dynasty_hp_change": 2,
+             "need_flag": "邪教", "clear_flag": "邪教", "dim_change": {"民力": 2}},
+            # 军备弛坏（边备崩颓方见）
+            {"time": "", "event": "九边缺饷经年，戍卒亡散过半，墩台虚无人守。", "emperor_hp_change": -1, "dynasty_hp_change": -3,
+             "dim_max": {"军备": 30}, "dim_change": {"军备": -2, "财赋": -1}},
+            # 财赋困竭与纾困
+            {"time": "", "event": "国用匮乏，廷议加派，民间愁叹载道。", "emperor_hp_change": -1, "dynasty_hp_change": -2,
+             "dim_max": {"财赋": 30}, "dim_change": {"民力": -3}},
+            {"time": "", "event": "内帑发帑金赈济，全活甚众，远近感悦。", "emperor_hp_change": 1, "dynasty_hp_change": 2,
+             "dim_min": {"财赋": 65}, "dim_change": {"民力": 3, "财赋": -2}},
         ]
+        # 既有事件与国势四维联动：文案前缀 → 维度增减（事件条件化改造的一部分）。
+        # 事件既照旧改国运，也按题材牵动对应维度，使四维有叙事来源。
+        _event_dim_overlay = {
+            "风调雨顺": {"民力": 4},
+            "天降祥瑞": {"民力": 2},
+            "黄河决堤": {"民力": -8, "财赋": -2},
+            "瘟疫横行": {"民力": -7},
+            "连年干旱": {"民力": -6, "财赋": -2},
+            "关中蝗灾": {"民力": -6, "财赋": -2},
+            "减免赋税": {"民力": 3, "财赋": -2},
+            "修建水利": {"民力": 4},
+            "常平仓开仓": {"民力": 4, "财赋": -2},
+            "京畿大雪": {"民力": -3},
+            "开通商路": {"财赋": 4},
+            "市舶司迎来": {"财赋": 3},
+            "发现金矿": {"财赋": 4},
+            "边关大捷": {"军备": 5},
+            "外敌入侵": {"军备": -6},
+            "朔方互市": {"军备": 2},
+            "边将轻骑": {"军备": 1},
+            "节度使私募": {"军备": -3, "吏治": -2},
+            "宦官专权": {"吏治": -4},
+            "后宫干政": {"吏治": -3},
+            "皇帝沉迷声色": {"吏治": -2},
+            "藩镇割据": {"吏治": -4, "军备": -3},
+            "盐铁专卖弊案": {"吏治": -3, "财赋": -2},
+            "御史台纠弹": {"吏治": 3},
+            "新法骤行": {"吏治": -3},
+            "民间结社聚众抗税": {"民力": -3},
+            "流寇余部转掠": {"民力": -5},
+            "地方叛乱": {"民力": -4, "军备": -2},
+            "名医献治疫方": {"民力": 3},
+            "大兴土木": {"民力": -3, "财赋": -3},
+            "宗室蕃衍": {"财赋": -3},
+            "漕渠淤塞": {"民力": -2, "财赋": -3},
+            "郡县丈量田亩": {"吏治": 2, "财赋": 2},
+        }
+        for _evt in self.event_list:
+            for _prefix, _dims in _event_dim_overlay.items():
+                if _evt["event"].startswith(_prefix):
+                    _evt.setdefault("dim_change", {}).update(_dims)
+                    break
+
         self.data_emperor_hp_change = 0
         self.data_dynasty_hp_change = 0
         self.d_time = ""

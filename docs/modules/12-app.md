@@ -12,7 +12,11 @@
 DynastyApp(
   ResourcesMixin, GameStateMixin, StylesMixin,
   NamingMixin, TitlesMixin, FamilyMixin, SuccessionMixin,
-  EventsMixin, EmperorMixin, DynastyLogicMixin,
+  EventsMixin, CourtMixin, EmperorMixin, DynastyLogicMixin,
+  HistoryPromptMixin, LocalGovMixin, MilitaryMixin, EunuchMixin,
+  ExamMixin, PartyMixin,
+  DimensionsMixin, FinanceMixin, RebellionMixin, ForeignMixin,
+  HaremMixin, PersistenceMixin,
   QMainWindow,
 )
 ```
@@ -47,12 +51,13 @@ MRO 保证：业务方法来自各 Mixin；窗口基类为 `QMainWindow`。
 
 | Tab | 内容 |
 |-----|------|
-| 天下 | 要政数据条（国号/今上/年号/纪年/国势/天寿）、天下纪事表、勤政/声色滑块、自动运行、导出提示词 |
-| 今上 | 大字帝名卡片：尊号、年龄、天寿、治国手腕 |
-| 国祚 | 数据条（国号/国祚/天下大势）、「查看国运图」按钮（弹出逐年国运折线图，标注在位皇帝与年号）、历代帝王表 |
+| 天下 | 要政数据条（国号/今上/年号/纪年/国势/天寿）、天下纪事表、勤政/声色滑块、自动运行与**倍速**（1×/2×/4×/8×）、**存档/读档**、导出提示词 |
+| 今上 | 大字帝名卡片：尊号、年龄、天寿、治国手腕；**后妃外戚行**（皇后/太后垂帘/外戚之势，见 [24-harem.md](./24-harem.md)） |
+| 国祚 | 数据条、「查看国运图」、**国势四维·国库度支**（四条进度条+存银净入）、**危局·流寇边患**（边患行+流寇表）、历代帝王表 |
 | 宗亲 | 父系世系树 + 宗亲表（点击详情） |
 | 宗藩 | 封国表 + 选中封国世系树 |
 | 朝堂 | 内阁六部九卿卿贰花名册 + 历任首辅 + 司礼监（内廷） |
+| 朋党 | 各党概览（党风/党魁/人数/势力/立党之年/附阉标注，点党名看成员名录与党争始末）+ 党争纪事表 |
 | 地方 | 地方官花名册（两京一十三省：总督/巡抚/藩臬/府尹/知府，知府系具体府名）：点姓名看详情，点职位看该席历任 |
 | 武备 | 武官花名册（都督府/同知/九边总兵/都司/锦衣卫）：点姓名看详情，点职位看该席历任 |
 | 科举 | 本科盛况信息条 + 历科会试表（点科份翻登科录）+ 候铨进士表（点姓名看详情） |
@@ -62,6 +67,8 @@ MRO 保证：业务方法来自各 Mixin；窗口基类为 `QMainWindow`。
 - **新皇登基**：姓名/年号（有储君则姓名只读）  
 - **结束**：历代皇帝 + 王朝纪事；底部三按钮——「重新开始」重置回开始页、「翻阅国史」（或点 X 关闭）进入翻阅模式、「导出提示词」弹出国史提示词框  
 - **人物详情**：字段表 + 男系世系图（卡片节点 / 父子连线）  
+- **官员详情**（朝臣/地方官/武臣/内臣）：履历表均含**「就任」列**——年号纪年＋就任年龄（如「永元二十一年·48岁」），由 `format_year_era`（逐年国运账还原年号）与 `format_appoint_label` 生成；开国前已任标「开国前」  
+- **党派详情**：党风/党魁/势力/立党之年 + 成员名录（点姓名入官员详情）+ 党争始末  
 - **国运图**：`FortuneChartDialog`（`fortune_chart.py`）——逐年国运折线，顶部标在位皇帝分段、底部标年号更迭（▲），悬浮查看单年数值；数据来自 `dynasty_hp_history`（`dynasty_logic.record_dynasty_hp_history`）  
 
 自动运行时：新皇对话框自动刷新并确认；结束时会停自动运行。
@@ -87,7 +94,9 @@ MRO 保证：业务方法来自各 Mixin；窗口基类为 `QMainWindow`。
 | `build_lineage_tree_widget` | QTreeWidget 世系树（宗藩等仍用） |
 | `LineageChartPanel` | 人物详情世系图：中心±2代、⊕展开、全屏；卡片底均为浅色（`lineage_chart.py`） |
 | `show_person_detail_dialog` | 人物弹窗 |
-| `toggle_auto_run` / `auto_run_step` | 500ms 一步，仅 `ongame` 时推进 |
+| `toggle_auto_run` / `auto_run_step` | 自动运行（步进间隔按宗室规模 500–900ms 基准 ÷ `auto_speed` 倍速，下限 60ms） |
+| `save_game_dialog` / `load_game_dialog` | 存档/读档入口（QFileDialog；读档后未亡回主界面、已亡入翻阅模式，见 [25-persistence.md](./25-persistence.md)） |
+| `update_dims_ui` / `update_crisis_ui` | 国祚 Tab：四维进度条与国库度支行、危局（边患行 + 流寇表） |
 
 滑块：`achange` / `bchange` 使勤政与声色互补为 100。
 

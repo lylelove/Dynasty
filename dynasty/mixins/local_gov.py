@@ -358,6 +358,8 @@ class LocalGovMixin:
             prefecture,
         )
         o.exam_origin = exam_origin
+        # 科第渊源：得科第者 entry_year 已对齐科年（同年网络之据，见 party.py）
+        o.exam_year = entry_year if exam_origin else None
         self._apply_local_post_floor(o, post)
         post_since = self.year - tenure
         min_before = self._min_career_before_local_post(post)
@@ -436,6 +438,9 @@ class LocalGovMixin:
         o.post_since_year = self.year
         o.from_minister_id = m.id
         o.exam_origin = getattr(m, "exam_origin", "")
+        o.exam_year = getattr(m, "exam_year", None)
+        # 党籍随人转移（朋党跨朝堂/地方不因贬谪而脱党）
+        o.party_id = getattr(m, "party_id", None)
         # 身份账：继承原朝臣历次 id（含其升迁来源），保证跨系统任意反查
         o.person_ids = set(getattr(m, "person_ids", {m.id})) | {o.id}
         return o

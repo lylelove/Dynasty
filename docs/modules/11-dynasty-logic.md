@@ -42,15 +42,35 @@ dynasty_hp +=
   + (hardworking / 60 * emperor_ab / 15)
   + (court_avg_ability - 5.0) * 0.06    # 朝廷相辅
   + (local_gov_avg_ability - 5.0) * 0.04 # 地方治理
+  + (military_avg_ability - 5.0) * 0.03  # 武备弛张
+  + dims_fortune_delta()                 # 国势四维牵动（±0.8/年 极值）
 dynasty_age += 1
 ```
 
 - 上限 clamp 到 100  
-- 若 `0 < dynasty_hp ≤ 15` 且 `emperor_ab ≥ 8`：每任一次地板 15（能臣可暂缓崩溃）
+- 若 `0 < dynasty_hp ≤ 15` 且 `emperor_ab ≥ 8`：每任一次地板 15（能臣可暂缓崩溃）  
   （`_reign_mingjun_floor_used`，新君即位时重置）  
-- `dynasty_hp ≤ 0`：亡国 → 给末帝上谥、记入史书、结束对话框  
+- `dynasty_hp ≤ 0`：`_dynasty_collapse()`（见下节）
+- 逐年点位附**四维快照**（`dims`），供图表与史笔取用  
 
 **设计目标：** 合理存续约 150～300 年（配合滑块与事件）。
+
+## 2.1 多样终局：`_dynasty_collapse(reason)`
+
+社稷倾覆的**统一收束**：盖棺末帝、亡国标志、终笔文案与结束弹窗。
+王朝不止一种死法，缘由记入 `state.dynasty_fall_reason`，天下大势终笔
+（`dynasty_st`，`dynasty_function_st` 对已亡之局不再覆写）与国史提示词
+【一、王朝概况】「亡国缘由」行取用：
+
+| reason | 终笔 | 触发方 |
+|--------|------|--------|
+| `天命`（默认） | 国势倾颓，天命讫尽 | 本模块（国运归零） |
+| `绝嗣` | 宗庙无主，大统遂绝 | `emperor`（无继者） |
+| `民变` | 流贼破京，社稷倾覆 | `rebellion`（流寇破京） |
+| `边衅` | 胡骑破关，神州陆沉 | `foreign`（虏破边关） |
+
+`gamestart` 现亦置 `ongame = True`（此前依赖 dio2 重开路径，直达开局
+会卡在已亡状态）。
 
 ---
 
@@ -70,7 +90,7 @@ dynasty_age += 1
 | 方法 | 作用 |
 |------|------|
 | `gamemin_dynasty_change` | 亡国时 `_record_emperor` |
-| `gamemin_dynasty_new` | 清空人物、ID、池子、史书、已用名号、字辈等 |
+| `gamemin_dynasty_new` | 清空人物、ID、池子、史书、已用名号、字辈等；**亦复位 `dynasty_die` 与 `dynasty_fall_reason`**（不经 `dio2` 直接重开时，残留的亡国标志会使 `_dynasty_collapse` 防重复守卫静默返回，国运归零而终局永不落地） |
 | `dio2` | 结束弹窗「重新开始」或翻阅国史模式的「重新开始」→ 重置 + 恢复主界面按钮 + 回开始界面并清空输入 |
 
 ---
@@ -89,6 +109,8 @@ dynasty_age += 1
 ## 6. 调参
 
 | 国祚公式系数：`gamemin_dynasty` 内 `/60`、`2.5`、`/15`  
-| 朝廷/地方相辅：`gamemin_dynasty` 内 `0.06` / `0.04`  
+| 朝廷/地方/武备相辅：`gamemin_dynasty` 内 `0.06` / `0.04` / `0.03`  
+| 四维牵动：`dimensions.DIM_FORTUNE_FACTORS`（0.008/0.006/0.004/0.004）  
 | 能臣地板：`15`、`emperor_ab >= 8` 与 `_reign_mingjun_floor_used`  
-| 换代国祚损耗：`gamemin_emperor_new` 中 `-2`
+| 换代国祚损耗：`gamemin_emperor_new` 中 `-2`  
+| 亡国终笔文案：`_FALL_REASON_TEXT`（天命/绝嗣/民变/边衅）

@@ -33,7 +33,7 @@
 | `year` | 全局游戏年计数 |
 | `listjson` | 已故/卸任皇帝史书记录列表 |
 | `current_emperor_nianhao_history` | 本帝各年号段及年数 |
-| `dynasty_hp_history` | 逐年国运轨迹（年份/国运/在位皇帝/年号），供王朝国运图 |
+| `dynasty_hp_history` | 逐年国运轨迹（年份/国运/在位皇帝/年号/纪年），供王朝国运图与履历「就任」列的年号还原 |
 | `initial_dynasty_hp` | 本帝登基时国祚快照 |
 | `reign_peak_dynasty_hp` | 本帝在位期间国运峰值 |
 | `reign_trough_dynasty_hp` | 本帝在位期间国运谷值 |
@@ -93,3 +93,19 @@
      eunuch_last_emperor_id，重开三处同步，见 17-eunuch.md -->
 <!-- 科举：exam_sessions（历科账）/ scholars（登科录，含已释褐与卒者）/
      next_exam_year / exam_last_emperor_id，重开三处同步，见 18-exam.md -->
+
+## 7. 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德（V1.50 新增）
+
+重开时须在 `dynasty_logic.gamemin_dynasty_new()` 同步重置，详见各模块文档：
+
+| 变量 | 含义 | 文档 |
+|------|------|------|
+| `dims` | 国势四维 `{民力, 吏治, 军备, 财赋}`（各 0–100，60 中平） | [20-dimensions.md](./20-dimensions.md) |
+| `event_chain_flags` | 事件连锁旗标（流民/邪教诸链条开关） | [09-events.md](./09-events.md) |
+| `treasury` / `last_fiscal_net` / `deficit_years` / `mine_tax_active` 等 | 国库存银（初始 800 万两）与亏空连锁 | [21-finance.md](./21-finance.md) |
+| `rebels` / `next_rebel_id` / `rebel_last_rise_year` | 流寇义军账 | [22-rebellion.md](./22-rebellion.md) |
+| `steppe_khan` / `steppe_strength` / `wokou_active` / `tributary_names` | 草原兵势、倭警与朝贡 | [23-foreign.md](./23-foreign.md) |
+| `empress_name` / `consort_names` / `dowager_*` / `waiqi` / `emperor_empress` | 后妃外戚 | [24-harem.md](./24-harem.md) |
+| `minor_accession` / `education_done` / `reclusion_years` / `emperor_reclusive` | 帝德（幼帝教育/怠政堕落） | [10-emperor.md](./10-emperor.md) |
+| `last_jingcha_year` | 京察六年一典之账 | [19-party.md](./19-party.md) |
+| `dynasty_fall_reason` | 亡国缘由（天命/绝嗣/民变/边衅） | [11-dynasty-logic.md](./11-dynasty-logic.md) |

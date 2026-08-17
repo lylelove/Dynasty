@@ -28,8 +28,10 @@
   3. `_record_emperor` 入 `listjson`（经 `gamemin_emperor_change`）  
   4. `find_successor`：  
      - 无、且帝年 ≥14 → `spawn_posthumous_heir` 遗腹子承统（见 2.1），仍无继者才亡国  
-     - 无 → 亡国 + 结束对话框  
+     - 无 → 亡国 + 结束对话框（**绝嗣终局**：走 `dynasty_logic._dynasty_collapse("绝嗣")`，
+       亡国缘由见 [11-dynasty-logic.md](./11-dynasty-logic.md)）  
      - 有 → 收回继位者私封，自动登基  
+- 帝在位期间逐年调用 `_emperor_growth_and_decadence`（**帝德消长**，见第 8 节）  
 
 ### 2.1 `spawn_posthumous_heir` — 遗腹子承统（兜底）
 
@@ -102,7 +104,8 @@ merit ≈
 
 ### 史书记录 `_record_emperor`
 
-除原有字段外写入：`merit`、`dynasty_hp_start/end/peak/trough`。
+除原有字段外写入：`merit`、`dynasty_hp_start/end/peak/trough`、
+`empress`（皇后名，见 [24-harem.md](./24-harem.md)）。
 
 ---
 
@@ -126,3 +129,28 @@ merit ≈
 - 取名年号：`naming`  
 - 结束 UI：`app.show_end_game_dialog`  
 - 轨迹更新：`events.event_happen`、`dynasty_logic.gamemin_dynasty`  
+
+---
+
+## 8. 帝德：幼帝教育与怠政堕落（V1.50）
+
+治国手腕不再「登基定终身」（`emperor_ab` 登基继承储君 ability 后可变，
+`_adjust_emperor_ability` 调整并同步回 Person）：
+
+- **幼帝教育** `_settle_emperor_education`：冲年（<14 岁）践祚者
+  （`minor_accession`），二十岁亲政时结算——
+  - 帝师（现任掌院学士/詹事之最优者）能力 ≥7 → `+1~2`；
+  - 师儒 ≤3 或太后垂帘在政（`harem.harem_regency_active`）→ `−1`；
+  - 纪事「帝冠礼亲政，始揽万机」。状态：`minor_accession` /
+    `education_done`（换代时于 `gamemin_emperor_new` 重置）。
+- **怠政堕落** `_emperor_decadence_check`：声色滑块 ≥70 相寻则
+  `reclusion_years` 累加；满 5 年入**深居禁中**状态
+  （`emperor_reclusive=True`，勤政 ≤50 则解脱）——每年 20% 能力 `−1`
+  （纪事「章奏多留中不下」）。`emperor_reclusive` 为权宦之祸的触发条件
+  之一（见 [17-eunuch.md](./17-eunuch.md)）与吏治漂移的负项
+  （见 [20-dimensions.md](./20-dimensions.md)）。
+
+## 9. 新君换代与帝德状态的复位
+
+`gamemin_emperor_new` 末尾重置帝德状态：`minor_accession =（新君龄 <14）`、
+`education_done`、`reclusion_years = 0`、`emperor_reclusive = False`。

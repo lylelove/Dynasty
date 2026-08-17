@@ -291,9 +291,9 @@ class StylesMixin:
             background-color: #f0ebdd;
             border: none;
         }
-        QTreeWidget::branch {
-            background-color: transparent;
-        }
+        /* 不可为 QTreeWidget::branch 设任何样式——一旦定义而未给
+        branch:closed / branch:open 提供图片，Qt 将不再绘制树控件默认的
+        展开/折叠箭头（宗亲世系树的展开按钮会因此消失） */
 
         /* ── 滑块：细轨朱线 ───────────────────── */
         QSlider {

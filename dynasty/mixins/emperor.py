@@ -61,6 +61,9 @@ class EmperorMixin:
                     emp_person.age = self.emperor_age
                     emp_person.hp = self.emperor_hp
 
+                # 帝德消长：幼帝教育（亲政结算）与怠政堕落
+                self._emperor_growth_and_decadence()
+
             if self.emperor_hp <= 0:
                 # Mark person as dead
                 emp_person = self.get_person_by_id(self.current_emperor_pid)
@@ -88,10 +91,7 @@ class EmperorMixin:
                     if succ_id is None:
                         # No successor found, dynasty ends
                         # 上方 gamemin_emperor_change() 已记录末帝，此处不可再记，否则重复
-                        self.ongame = False
-                        self.dynasty_die = True
-                        self.dynasty_hp = 0
-                        self.show_end_game_dialog()
+                        self._dynasty_collapse("绝嗣")
                     else:
                         # If the successor had a title, reclaim it so it can be used again
                         succ = self.get_person_by_id(succ_id)
@@ -103,6 +103,88 @@ class EmperorMixin:
                 else:
                     self.emperor_hp = 0
                     self.emperor_die = True
+
+    def _emperor_growth_and_decadence(self):
+        """帝德消长（年度，帝在位时）：
+
+        - 幼帝教育：冲年践祚者，二十岁亲政时按帝师贤庸与摄政之局
+          结算治国手腕（±1～2）， synced 回 Person；
+        - 怠政堕落：声色滑块长期高位者渐生倦政，能力递堕、深居禁中
+          （emperor_reclusive：权宦、外戚诸系统察之）。
+        """
+        if getattr(self, "minor_accession", False) and not getattr(self, "education_done", True):
+            if self.emperor_age >= 20:
+                self._settle_emperor_education()
+        self._emperor_decadence_check()
+
+    def _settle_emperor_education(self):
+        """亲政结算：帝师（翰林出身的掌院学士/詹事）贤则圣学缉熙，
+        师儒寂寥而宫闱用事则暗弱如故。"""
+        self.education_done = True
+        tutor = self._pick_emperor_tutor()
+        regency = self.harem_regency_active() if hasattr(self, "harem_regency_active") else False
+        delta = 0
+        if tutor is not None and tutor.ability >= 7:
+            delta = random.choice((1, 1, 2))
+            note = f"帝之春宫旧学，得{tutor.name}辅导有法"
+        elif tutor is not None and tutor.ability <= 3:
+            delta = -1
+            note = f"师傅{tutor.name}学殖荒陋，讲幄徒具文"
+        elif regency:
+            delta = -1
+            note = "冲年践祚，政在宫闱，典学之日甚少"
+        else:
+            delta = 0
+            note = "师儒之臣无所表见，圣学平平"
+        if delta:
+            self._adjust_emperor_ability(delta)
+        tutor_txt = f"，{note}" if delta or tutor is not None else ""
+        self.event_happened.append({
+            "time": self.d_time or (self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")),
+            "emperor": self.emperor_zunhao or self.emperor or "",
+            "emperor_id": self.emperor_id,
+            "event": f"帝冠礼亲政，始揽万机{tutor_txt}。",
+        })
+
+    def _pick_emperor_tutor(self):
+        """帝师之选：现任掌院学士或詹事（詹事府职辅导东宫，翰林储相之地）。"""
+        from dynasty.mixins.court import POST_HANLIN, POST_ZHANSHI
+        candidates = []
+        for post in (POST_HANLIN, POST_ZHANSHI):
+            m = self.get_post_holder(post) if hasattr(self, "get_post_holder") else None
+            if m is not None and m.is_alive and not m.retired:
+                candidates.append(m)
+        if not candidates:
+            return None
+        return max(candidates, key=lambda m: m.ability)
+
+    def _emperor_decadence_check(self):
+        """怠政堕落：声色高位相寻，则倦于政、深居禁中；勤政复起则稍振。"""
+        if self.amuse >= 70:
+            self.reclusion_years = getattr(self, "reclusion_years", 0) + 1
+        elif self.amuse <= 50:
+            self.reclusion_years = max(0, getattr(self, "reclusion_years", 0) - 1)
+            self.emperor_reclusive = False
+        if self.reclusion_years >= 5:
+            self.emperor_reclusive = True
+            if random.random() < 0.20:
+                self._adjust_emperor_ability(-1)
+                self.event_happened.append({
+                    "time": self.d_time or (self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")),
+                    "emperor": self.emperor_zunhao or self.emperor or "",
+                    "emperor_id": self.emperor_id,
+                    "event": "帝倦于政，深居禁中，章奏多留中不下，左右近习用事。",
+                })
+
+    def _adjust_emperor_ability(self, delta):
+        """调整今上治国手腕（1–9），并同步回 Person 档案。"""
+        new_ab = max(1, min(9, self.emperor_ab + delta))
+        if new_ab == self.emperor_ab:
+            return
+        self.emperor_ab = new_ab
+        emp_person = self.get_person_by_id(self.current_emperor_pid)
+        if emp_person:
+            emp_person.ability = new_ab
 
     def track_reign_dynasty_fortune(self):
         """逐年记录本帝在位期间国运峰值与谷值。"""
@@ -536,6 +618,8 @@ class EmperorMixin:
             "dynasty_hp_end": merit_info.get("end"),
             "dynasty_hp_peak": merit_info.get("peak"),
             "dynasty_hp_trough": merit_info.get("trough"),
+            # 皇后（册后见 harem.py；国史提示词「帝系本纪」取用）
+            "empress": self.emperor_empress.get(self.emperor_id, ""),
         })
 
     def gamemin_emperor_change(self):
@@ -597,6 +681,12 @@ class EmperorMixin:
         self.emperor_zunhao = self.generate_zunhao()
         if succ:
             succ.zunhao = self.emperor_zunhao
+
+        # 帝德开局：冲年践祚者待亲政教育，怠政计数清零
+        self.minor_accession = self.emperor_age < 14
+        self.education_done = not self.minor_accession
+        self.reclusion_years = 0
+        self.emperor_reclusive = False
 
         self.reset_reign_fortune_tracking()
 

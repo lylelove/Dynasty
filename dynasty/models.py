@@ -96,8 +96,12 @@ class Minister:
         # 跨系统流动标记
         self.available_local = False        # 罢黜/外放后可补地方职（贬谪通道）
         self.from_local_official_id = None  # 由地方官升入朝堂的来源 ID
+        # 朋党归属（党派 id；None=无党。跨系统转任时随人转移，见 party.py）
+        self.party_id = None
         # 科举出身（如「某科状元」「某科二甲第五名」；非科第者为空）
         self.exam_origin = ""
+        # 及第之年（同年网络之据；荐举辟召者为 None，见 party.py 党争深化）
+        self.exam_year = None
         # 身份账：此人历次转任产生过的全部 id（跨系统反查用）
         self.person_ids = {self.id}
 
@@ -129,8 +133,12 @@ class LocalOfficial:
         # 跨系统流动标记
         self.from_minister_id = None        # 由朝臣贬谪出守的来源 ID
         self.promoted_to_court_id = None    # 升入朝堂后对应的 Minister ID
+        # 朋党归属（党派 id；None=无党。跨系统转任时随人转移，见 party.py）
+        self.party_id = None
         # 科举出身（如「某科状元」「某科二甲第五名」；非科第者为空）
         self.exam_origin = ""
+        # 及第之年（同年网络之据；荐举辟召者为 None，见 party.py 党争深化）
+        self.exam_year = None
         # 身份账：此人历次转任产生过的全部 id（跨系统反查用）
         self.person_ids = {self.id}
 
@@ -230,3 +238,56 @@ class EunuchOfficial:
         self.is_eunuch = True               # 类型标记（弹窗分派用）
         # 身份账：内臣不跨系统转任，保持同构以便统一反查
         self.person_ids = {self.id}
+
+
+class Party:
+    """朋党：文官依科第年谊、地缘乡党与政见声气结成的派系。
+
+    成员归属记在官员身上（Minister/LocalOfficial.party_id），
+    跨系统转任时随人转移；本类只存党派沿革与统计，不持成员引用。
+    """
+
+    def __init__(self, pid, name, style, founded_year):
+        self.id = pid
+        self.name = name                    # 党名（如「浙党」「东林党」）
+        self.style = style                  # 党风（如「清议激切，以直声自任」）
+        self.founded_year = founded_year    # 立党之年（绝对纪年）
+        self.founder_name = ""              # 立党者姓名（存名不存引用）
+        self.leader_id = None               # 党魁（现任官员 id；None=虚悬）
+        self.power = 0                      # 势力（成员官权×材具之和，逐年重算）
+        self.strife_wins = 0                # 党争胜绩（倾轧得手累计）
+        self.last_strife_year = 0           # 上次倾轧之年（冷却防刷屏）
+        self.last_purge_year = 0            # 上次兴狱之年（大狱冷却）
+        self.disbanded = False              # 是否已解散
+        self.disbanded_year = None          # 解散之年
+        # 附阉（阉党）：权宦在位时或拥某党为奥援；权宦败则其党俱散
+        self.eunuch_allied = False
+        self.eunuch_allied_year = None      # 附阉之年（存殁考据）
+
+
+# 义军状态
+REBEL_STATUS_ACTIVE = "猖獗"
+REBEL_STATUS_EXTERMINATED = "剿灭"
+REBEL_STATUS_AMNESTY = "受抚"
+REBEL_STATUS_COLLAPSED = "星散"
+
+
+class RebelArmy:
+    """流寇义军：民力凋敝时蜂起的动态叛乱势力（黄巢、李自成式）。
+
+    非官员系统：不入 next_official_id 计数，无仕途谥号；首领或取自
+    落第老儒（老于候选的进士），以见「科举失意之人」与乱世之关联。
+    strength 为兵势（0–120），与围剿武官逐年对抗，可剿灭、受抚、坐大破京。
+    """
+
+    def __init__(self, rid, leader_name, leader_ability, region, banner, rise_year):
+        self.id = rid
+        self.leader_name = leader_name      # 首领姓名（渠帅）
+        self.leader_ability = leader_ability
+        self.region = region                # 蜂起之地（行省名）
+        self.banner = banner                # 旗号（聚众之辞）
+        self.rise_year = rise_year          # 蜂起之年（绝对纪年）
+        self.strength = 20.0                # 兵势
+        self.status = REBEL_STATUS_ACTIVE
+        self.end_year = None                # 了结之年
+        self.origin_note = ""               # 来历（如「落第举子」「饥民推立」）

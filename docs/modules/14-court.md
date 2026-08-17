@@ -151,7 +151,9 @@ UI「仕途年数」= 现年 − 初仕年；「本任年数」= 现年 − 现�
 （start==本年 且 exit=升迁）直接删除，不入历任表。
 
 `shoufu_history` 与 `post_history["首辅"]` **为同一列表引用**（兼容国史提示词与下表）。
-`get_minister_career(mid)` 汇总某人各职履历，供详情弹窗。
+`get_minister_career(mid)` 汇总某人各职履历，供详情弹窗；传入历任账中的
+**旧 id**（罢黜→贬谪地方→再擢回朝堂等转任后已换新 id）时，先按身份账
+（`person_ids`）反查现任对象再归并，保证起复后的任期不丢。
 
 流入：朝廷 Tab、官员详情、历任弹窗、国史提示词【五、宰辅】节。
 
@@ -179,4 +181,6 @@ UI「仕途年数」= 现年 − 初仕年；「本任年数」= 现年 − 现�
 
 ## V2 扩展点
 
-朋党（`Minister.faction`）、权臣篡逆分支（科举出身已由 [18-exam.md](./18-exam.md) 落实为 `exam_origin`）。
+朋党（`Minister.faction`）、权臣篡逆分支（科举出身已由 [18-exam.md](./18-exam.md) 落实为 `exam_origin`；
+同年网络之据 `exam_year` 亦已落库，`Minister.exam_year`——有科第者必与
+`entry_year` 同为某科之年，见 [19-party.md](./19-party.md)）。

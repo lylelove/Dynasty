@@ -21,13 +21,21 @@ Dynasty/
 │       ├── titles.py       # 爵位、封号、宗室谥号
 │       ├── family.py       # 宗室、婚育、过继、封国
 │       ├── succession.py   # 嫡长继承、储君、皇位继承
-│       ├── events.py       # 年度随机事件
-│       ├── emperor.py      # 皇帝寿命、庙谥、登基
-│       ├── local_gov.py    # 地方官（两京一十三省：总督/巡抚/藩臬/府尹/知府）自动演化
-│       ├── military.py     # 武官（都督府/九边总兵/都司/锦衣卫）自动演化
+│       ├── events.py       # 年度随机事件（条件化加权 + 连锁）
+│       ├── emperor.py      # 皇帝寿命、庙谥、登基、帝德（教育/堕落）
+│       ├── court.py        # 朝廷（内阁+六部+九卿）自动演化
+│       ├── local_gov.py    # 地方官（两京一十三省）自动演化
+│       ├── military.py     # 武官（都督府/九边总兵/锦衣卫）自动演化
 │       ├── eunuch.py       # 内臣（司礼监/东厂）自动演化
-│       ├── exam.py         # 科举（三年一科取士/恩科/科场案/进士释褐）
-│       └── dynasty_logic.py# 国祚、开局、覆灭重置
+│       ├── exam.py         # 科举（取士/恩科/科场案/进士释褐）
+│       ├── party.py        # 朋党（党争/同年网络/京察/阉党）
+│       ├── dimensions.py   # 国势四维（民力/吏治/军备/财赋）
+│       ├── finance.py      # 财赋（国库度支/宗禄军饷/矿监税使）
+│       ├── rebellion.py    # 流寇（蜂起/会剿/受抚/破京）
+│       ├── foreign.py      # 外患（草原一统/入寇/倭警/朝贡）
+│       ├── harem.py        # 后妃外戚（册后/太后摄政/外戚之祸）
+│       ├── persistence.py  # 存档读档（JSON 快照，引用保序）
+│       └── dynasty_logic.py# 国祚、开局、覆灭重置（多样终局）
 └── docs/modules/           # 本说明目录（各文件详见下文）
 ```
 
@@ -64,22 +72,29 @@ main.py
 每点一次「继续」（或自动运行一步）依次执行：
 
 | 顺序 | 调用 | 所在模块 | 作用 |
-|------|------|----------|------|
+|------|------|----------|--------|
 | 1 | `year += 1` | app | 推进游戏年 |
-| 2 | `event_happen` | events | 随机事件（记尊号），改国祚/天寿，可能改元 |
+| 2 | `event_happen` | events | 随机事件（**条件化加权**，记尊号），改国祚/天寿/四维，可能改元 |
 | 3 | `gamemin_family_aging_death` | family | 宗室（非今上）衰老、死亡 |
-| 4 | `gamemin_emperor` | emperor | 皇帝年龄/天寿；驾崩则庙谥与**自动登基** |
-| 5 | `gamemin_dynasty` | dynasty_logic | 国祚结算；归零则亡国 |
+| 4 | `gamemin_emperor` | emperor | 皇帝年龄/天寿与**帝德**（教育/堕落）；驾崩则庙谥与**自动登基** |
+| 5 | `gamemin_dynasty` | dynasty_logic | 国祚结算（含四维牵动）；归零则**多样终局** `_dynasty_collapse` |
 | 6 | `gamemin_family_marriage_birth` | family | 婚配与生育 |
 | 7 | `update_crown_prince` | succession | 嫡长/代位 → 太子与世子 |
 | 8 | `gamemin_family_shihao_titles` | titles | 成年授爵、谥号、封爵继承/过继 |
-| 9 | `gamemin_court` | court | 朝廷演化：致仕/卒、递补拜相、起复、权臣 |
-| 10 | `gamemin_exam` | exam | 科举演化：到科开科、恩科/科场案、候铨池老化 |
-| 11 | `gamemin_local_gov` | local_gov | 地方演化：致仕/卒、考绩、候擢池、知府升巡抚 |
-| 12 | `gamemin_military` | military | 武备演化：边警战事、总兵升都督、降用 |
-| 13 | `prune_unimportant_people` | family | 清理不重要人物 |
-| 14 | `dynasty_function_st` | dynasty_logic | 天下大势文案 |
-| 15 | `update_ui` | app | 刷新全部界面 |
+| 9 | `gamemin_party` | party | 朋党演化：立党、招纳（**同年网络**）、倾轧/党狱、**京察**、**阉党**、裁抑、解散 |
+| 10 | `gamemin_court` | court | 朝廷演化：致仕/卒、递补拜相、起复、权臣 |
+| 11 | `gamemin_exam` | exam | 科举演化：到科开科、恩科/科场案、候铨池老化 |
+| 12 | `gamemin_local_gov` | local_gov | 地方演化：致仕/卒、考绩、候擢池、知府升巡抚 |
+| 13 | `gamemin_military` | military | 武备演化：边警战事、总兵升都督、降用 |
+| 14 | `gamemin_eunuch` | eunuch | 内臣演化：掌印/秉笔/东厂、权宦之祸 |
+| 15 | `gamemin_harem` | harem | 后妃外戚：册后、太后摄政、外戚消长 |
+| 16 | `gamemin_finance` | finance | 财赋：岁入岁出、亏空连锁、矿监税使；折算财赋维 |
+| 17 | `gamemin_rebellion` | rebellion | 流寇：蜂起、坐大、会剿、受抚、破京（民变终局） |
+| 18 | `gamemin_foreign` | foreign | 外患：草原消长、入寇攻防、倭警、朝贡（边衅终局） |
+| 19 | `prune_unimportant_people` | family | 清理不重要人物 |
+| 20 | `dynasty_function_st` | dynasty_logic | 天下大势文案 |
+| 21 | `gamemin_dimensions` | dimensions | 国势四维漂移与大势补注（殿后总扎） |
+| 22 | `update_ui` | app | 刷新全部界面 |
 
 主界面仅「自动运行」推进年份（无「继续」按钮）；换代无弹窗。
 
@@ -105,6 +120,13 @@ main.py
 | [16-military.md](./16-military.md) | `mixins/military.py` | 武官（都督府/九边总兵/都司/锦衣卫）自动演化 |
 | [17-eunuch.md](./17-eunuch.md) | `mixins/eunuch.py` | 内臣（司礼监/东厂）自动演化 |
 | [18-exam.md](./18-exam.md) | `mixins/exam.py` | 科举（三年一科取士/恩科/科场案/进士释褐） |
+| [19-party.md](./19-party.md) | `mixins/party.py` | 朋党（党争：立党/招纳/倾轧/党狱/清算 + 同年/京察/阉党） |
+| [20-dimensions.md](./20-dimensions.md) | `mixins/dimensions.py` | 国势四维（民力/吏治/军备/财赋）与事件条件化 |
+| [21-finance.md](./21-finance.md) | `mixins/finance.py` | 财赋（国库度支/亏空连锁/矿监税使） |
+| [22-rebellion.md](./22-rebellion.md) | `mixins/rebellion.py` | 流寇（蜂起/会剿/受抚/破京终局） |
+| [23-foreign.md](./23-foreign.md) | `mixins/foreign.py` | 外患（草原一统/入寇/倭警/朝贡/边衅终局） |
+| [24-harem.md](./24-harem.md) | `mixins/harem.py` | 后妃外戚（册后/太后摄政/外戚之祸） |
+| [25-persistence.md](./25-persistence.md) | `mixins/persistence.py` | 存档读档（JSON 快照）与自动运行倍速 |
 
 ## 入口与兼容
 
@@ -118,7 +140,7 @@ main.py
 |----------|--------|
 | 生育率 / 成婚率 | `mixins/family.py` → `gamemin_family_marriage_birth` |
 | 国祚衰减公式 | `mixins/dynasty_logic.py` → `gamemin_dynasty` |
-| 事件文案与数值 | `state.py` 中 `event_list` |
+| 事件文案与数值 | `state.py` 中 `event_list`（含条件/权重/四维/连锁键） |
 | 姓名字库 / 字辈诗 | `resources.py` → `init_tang_resources` |
 | 爵位等级与封号名 | `resources.py` 明制八等 + `mixins/titles.py` 命名 |
 | 庙号谥号规则 | `mixins/emperor.py` → `gamemin_shihao` |
@@ -126,5 +148,12 @@ main.py
 | 地方官职 / 考绩 / 民情事件 | `mixins/local_gov.py` 顶部常量与 `gamemin_local_gov` |
 | 武官官职 / 边警 / 武臣谥号 | `mixins/military.py` 顶部常量与 `gamemin_military` |
 | 科举节奏 / 取士规模 / 恩科概率 | `mixins/exam.py` 顶部常量与 `gamemin_exam` |
+| 四维漂移与国运牵动系数 | `mixins/dimensions.py` 顶部常量 |
+| 岁入岁出 / 宗禄军饷 / 矿税 | `mixins/finance.py` 顶部常量 |
+| 流寇蜂起与会剿强度 | `mixins/rebellion.py` 顶部常量 |
+| 草原兵势 / 入寇 / 倭警 | `mixins/foreign.py` 顶部常量 |
+| 后妃外戚 / 摄政 / 外戚之祸 | `mixins/harem.py` 顶部常量 |
+| 京察周期 / 阉党门槛 | `mixins/party.py` 顶部常量 |
+| 存档兼容性 | `mixins/persistence.py` → `SAVE_VERSION` |
 | 界面布局 / 新 Tab | `app.py` → `setup_main_game_screen` |
 | 主题颜色 | `styles.py` → `apply_stylesheet` |

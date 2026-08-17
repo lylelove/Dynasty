@@ -397,6 +397,7 @@ class ExamMixin:
         o.age = self.year - s.birth_year
         o.post_since_year = self.year
         o.exam_origin = self.scholar_exam_origin(s)
+        o.exam_year = s.exam_year
         o.person_ids = set(s.person_ids) | {o.id}
         self._scholar_death_guard(o, o.age)
         self.local_officials.append(o)
@@ -445,6 +446,7 @@ class ExamMixin:
         m.age = self.year - s.birth_year
         m.post_since_year = self.year
         m.exam_origin = self.scholar_exam_origin(s)
+        m.exam_year = s.exam_year
         m.person_ids = set(s.person_ids) | {m.id}
         self._apply_post_ability_floor(m, post)
         self._scholar_death_guard(m, m.age)

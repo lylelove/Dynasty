@@ -8,7 +8,7 @@
 
 ## 1. 流程：`event_happen`
 
-1. `event_id_chose`：`random.randrange(len(event_list))`  
+1. `event_id_chose`：**条件化加权抽取**（见下节）  
 2. 生成时间串：`{年号}元年` 或 `{年号}{jinian}年`  
 3. 取事件文案，并记在位皇帝**尊号**（`emperor_zunhao`，无则姓名）到 `emperor` 字段，append 到 `event_happened`  
 4. `record_current_year_for_nianhao`（皇帝模块）累计本段年号年数  
@@ -23,6 +23,29 @@
     - 随后 `gamemin_emperor` 中 `jinian += 1`，故**次年事件为二年**（避免连续两个「元年」）  
     - 纪事文案区分灾异改元 / 祥瑞改元  
 8. **上尊号礼**（`naming.try_offer_zunhao`）：治世（国运 ≥60）或本年大功（国运变化 ≥+5）之年，群臣或请加尊号；受则尊号增一段并记纪事，辞则「帝谦抑固辞」亦记纪事（详见 `05-naming.md`）
+9. **四维联动与连锁旗标**：事件模板可带 `dim_change`（四维增减）、
+   `set_flag` / `clear_flag`（点燃/了结连锁，如「河患→流民」）、
+   落选后按此应用（见下节与 [20-dimensions.md](./20-dimensions.md)）  
+
+---
+
+## 1.1 条件化加权抽取（V1.50）
+
+`event_id_chose` 不再均匀掷取，而是**先过滤后加权**：
+
+| 模板键（均可选） | 语义 |
+|------|------|
+| `weight` | 抽取权重（默认 1；「今年无事」条目即权重 1 的稀释项） |
+| `hp_min` / `hp_max` | 国运门槛（盛衰阶段解锁事件池） |
+| `dim_min` / `dim_max` | 国势四维门槛 `{维名: 阈值}`（min 须 ≥、max 须 ≤） |
+| `need_flag` | 须先经 `set_flag` 事件点燃连锁方 eligible |
+| `set_flag` / `clear_flag` | 抽中后点燃/了结连锁旗标（存 `state.event_chain_flags`） |
+| `dim_change` | 抽中后对四维的增减 `{维名: ±值}` |
+
+既有事件的四维影响由 `state.init_game_state` 中的 `_event_dim_overlay`
+（文案前缀 → 维度增减）批量叠加；**条件事件**（盛世之庆/末世之象/邪教
+连环等）直接写在模板里。无一 eligible 时退回均匀抽取（无事条目永
+eligible，实不至此）。
 
 
 ---
@@ -66,7 +89,7 @@
 
 ## 4. 扩展
 
-- 加事件：往 `event_list` 追加字典即可，无需改本模块逻辑。  
-- 数值范围：现有事件的皇帝天寿影响为 `-2～+1`，国运影响为 `-7～+5`；新增事件宜维持同一量级。
-- 加权抽取：改 `event_id_chose`（当前均匀随机）。  
+- 加事件：往 `event_list` 追加字典即可（可带条件/权重/连锁/四维键），无需改本模块逻辑。  
+- 数值范围：现有事件的皇帝天寿影响为 `-2～+1`，国运影响为 `-7～+5`；新增事件宜维持同一量级。  
+- 加权与门槛：模板 `weight` / `hp_min` / `dim_min` 等键即插即用。  
 - 禁用改元：注释/调整 `event_happen` 末尾条件。

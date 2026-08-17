@@ -4,6 +4,14 @@ import random
 
 from dynasty.models import Person, roll_death_age
 
+# 亡国缘由 → 天下大势终笔（结束界面与国史提示词亦取此口径）
+_FALL_REASON_TEXT = {
+    "天命": "国势倾颓，天命讫尽",
+    "绝嗣": "宗庙无主，大统遂绝",
+    "民变": "流贼破京，社稷倾覆",
+    "边衅": "胡骑破关，神州陆沉",
+}
+
 
 class DynastyLogicMixin:
     """国祚结算、天下大势文案、开局与王朝覆灭重置。"""
@@ -38,6 +46,9 @@ class DynastyLogicMixin:
         self.initial_dynasty_hp = 100
         self.reign_peak_dynasty_hp = 100
         self.reign_trough_dynasty_hp = 100
+        # 无论自全新一局抑或亡国重开（dio2 之外直达 gamestart 的路径）：
+        # 开局即国祚延续
+        self.ongame = True
         self.used_emperor_names.append(self.emperor)
         self.register_person_name(self.emperor)
         # 开局播种宗室：开国之君并非孤身一人，免得前几代嗣绝而宗庙无主，
@@ -120,14 +131,17 @@ class DynastyLogicMixin:
         )
 
     def record_dynasty_hp_history(self):
-        """记录当年国运点位（含在位皇帝与年号），供王朝国运图。"""
+        """记录当年国运点位（含在位皇帝与年号），供王朝国运图与纪年还原。"""
         self.dynasty_hp_history.append({
             "year": self.year,
             "hp": round(max(0.0, self.dynasty_hp), 2),
             "emperor": self.emperor,
             "emperor_id": self.emperor_id,
             "nianhao": self.yearNumber,
+            "jinian": self.jinian,
             "time": self.d_time or (self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")),
+            # 国势四维快照（结算时点之值，供后世图表与史笔取用）
+            "dims": {k: round(v, 1) for k, v in (getattr(self, "dims", None) or {}).items()},
         })
 
     def gamemin_dynasty(self):
@@ -140,6 +154,8 @@ class DynastyLogicMixin:
             self.dynasty_hp += (self._local_gov_avg_ability() - 5.0) * 0.04
             # 武备弛张：良将镇边御虏、庸帅丧师失地（约 ±0.12/年）
             self.dynasty_hp += (self._military_avg_ability() - 5.0) * 0.03
+            # 国势四维之牵动：民力吏治军备财赋之盈耗（见 dimensions.py，极值合计约 ±0.8/年）
+            self.dynasty_hp += self.dims_fortune_delta()
             self.dynasty_age += 1
 
         if self.dynasty_hp >= 100:
@@ -157,22 +173,36 @@ class DynastyLogicMixin:
         self.record_dynasty_hp_history()
 
         if self.dynasty_hp <= 0:
-            self.dynasty_die = True
-            self.dynasty_hp = 0
-            if self.ongame:
-                if not self.emperor_die:
-                    self.gamemin_shihao()
-                    # 亡国之君：人物档案同步身故与谥庙
-                    emp_person = self.get_person_by_id(self.current_emperor_pid)
-                    if emp_person and emp_person.is_alive:
-                        emp_person.is_alive = False
-                        emp_person.death_year = self.year
-                        emp_person.hp = 0
-                        emp_person.shihao = self.shihao
-                        emp_person.miaohao = self.miaohao
-                    self.gamemin_dynasty_change()
-                self.ongame = False
-                self.show_end_game_dialog()
+            self._dynasty_collapse()
+
+    def _dynasty_collapse(self, reason="天命"):
+        """社稷倾覆的统一收束：盖棺末帝、亡国标志与结束弹窗。
+
+        王朝不止一种死法——国运衰竭（天命）、宗室绝嗣（绝嗣）、
+        流贼破京（民变）、胡骑破关（边衅），亡国缘由记入
+        dynasty_fall_reason，供天下大势、结束界面与国史提示词取用。
+        由 gamemin_dynasty（国运归零）与 rebellion/foreign（破京破关）调用。
+        """
+        if self.dynasty_die:
+            return
+        self.dynasty_die = True
+        self.dynasty_hp = 0
+        self.dynasty_fall_reason = reason
+        self.dynasty_st = _FALL_REASON_TEXT.get(reason, "国势倾颓，天命讫尽")
+        if self.ongame:
+            if not self.emperor_die:
+                self.gamemin_shihao()
+                # 亡国之君：人物档案同步身故与谥庙
+                emp_person = self.get_person_by_id(self.current_emperor_pid)
+                if emp_person and emp_person.is_alive:
+                    emp_person.is_alive = False
+                    emp_person.death_year = self.year
+                    emp_person.hp = 0
+                    emp_person.shihao = self.shihao
+                    emp_person.miaohao = self.miaohao
+                self.gamemin_dynasty_change()
+            self.ongame = False
+            self.show_end_game_dialog()
 
     def gamemin_dynasty_change(self):
         self._record_emperor()
@@ -206,6 +236,11 @@ class DynastyLogicMixin:
         self.shihao = ""
         self.miaohao = ""
         self.verdict = ""
+        # 亡国标志必须在此复位：直接调用本函数重开（不经 dio2）时，
+        # 残留的 dynasty_die=True 会使 _dynasty_collapse 的防重复守卫
+        # 静默返回，国运归零而终局永不落地（僵尸王朝）
+        self.dynasty_die = False
+        self.dynasty_fall_reason = ""
         self.emperor_die = False
         self.zibei_poem = ""
         self.initial_dynasty_hp = 100
@@ -250,13 +285,56 @@ class DynastyLogicMixin:
         self.eunuch_post_history = empty_eunuch_post_history()
         self.eunuch_last_emperor_id = None
 
+        # 朋党：与 init_game_state() 中的声明保持一致
+        self.parties = []
+        self.next_party_id = 1
+        self.party_events = []
+        self.used_party_names = set()
+        self.party_last_found_year = 0
+        self.party_last_emperor_id = None
+        self._party_buckets = {}
+        self._party_unaffiliated = []
+
         # 科举：与 init_game_state() 中的声明保持一致
         self.exam_sessions = []
         self.scholars = []
         self.next_exam_year = 1
         self.exam_last_emperor_id = None
 
+        # 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德：与 init_game_state() 保持一致
+        self.dims = {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}
+        self.event_chain_flags = {}
+        self.treasury = 800.0
+        self.last_fiscal_net = 0.0
+        self.deficit_years = 0
+        self.mine_tax_active = False
+        self.mine_tax_year = 0
+        self._extra_tax_active = False
+        self._war_cost_this_year = 0.0
+        self.rebels = []
+        self.next_rebel_id = 1
+        self.rebel_last_rise_year = 0
+        self.steppe_khan = ""
+        self.steppe_strength = 30.0
+        self.steppe_unify_not_before = 40
+        self.wokou_active = False
+        self.empress_name = ""
+        self.consort_names = []
+        self.dowager_name = ""
+        self.dowager_alive = False
+        self.waiqi = []
+        self.harem_last_emperor_id = None
+        self.emperor_empress = {}
+        self.minor_accession = False
+        self.education_done = True
+        self.reclusion_years = 0
+        self.emperor_reclusive = False
+        self.last_jingcha_year = -6
+        self.dynasty_fall_reason = ""
+
     def dynasty_function_st(self):
+        if self.dynasty_die:
+            return  # 亡国终笔（_dynasty_collapse 所记）不再覆写
         if self.dynasty_hp >= 90:
             if self.emperor_ab >= 8:
                 self.dynasty_st = "开元盛世，万国来朝"

@@ -740,6 +740,60 @@ class HistoryPromptMixin:
                     f"{self._ability_label(s.ability)}，今{seat}）"
                 )
 
+    def _build_party_section(self, lines):
+        """朋党：各党兴起、党魁势力与党争始末，供「党锢/朋党列传」选用。"""
+        parties = list(getattr(self, "parties", None) or [])
+        if not parties:
+            return
+
+        lines.append("")
+        lines.append("=" * 40)
+        lines.append(
+            "【九、朋党（选用素材：党争可作列传，亦可散入各帝本纪朝政之中）】"
+        )
+        # 现存党概览（已散者后列、择要言之）
+        active = [p for p in parties if not p.disbanded]
+        fallen = [p for p in parties if p.disbanded]
+        for p in active:
+            members = self.party_members(p.id, active_only=True) if hasattr(self, "party_members") else []
+            leader = self.resolve_official_anywhere(p.leader_id)
+            post_txt = ""
+            if leader is not None and hasattr(leader, "province"):
+                from dynasty.mixins.local_gov import local_official_title
+                post_txt = local_official_title(leader)
+            elif leader is not None:
+                from dynasty.mixins.court import post_display
+                post_txt = post_display(getattr(leader, "post", ""))
+            head = f"{post_txt}{leader.name}" if leader is not None else "（党魁虚悬）"
+            lines.append(
+                f"「{p.name}」{self.format_year_era(p.founded_year)}起于"
+                f"{p.founder_name}（{p.style}）：党魁{head}，"
+                f"在职党羽 {len(members)} 人，声势{'方张' if p.power >= 120 else ('尚可' if p.power >= 50 else '已衰')}。"
+            )
+        if fallen:
+            notes = []
+            for p in fallen[-6:]:
+                fate = (
+                    f"{self.format_year_era(p.disbanded_year)}散"
+                    if p.disbanded_year is not None else "已散"
+                )
+                notes.append(f"「{p.name}」{fate}")
+            lines.append("（前朝旧党：" + "、".join(notes) + "。）")
+
+        # 党争始末之大者（立党/党狱/清算等要纪事，取末 12 条）
+        notable = [
+            ev for ev in (getattr(self, "party_events", None) or [])
+            if ev.get("event") and (
+                "立" in ev["event"] or "狱" in ev["event"]
+                or "尽逐" in ev["event"] or "削籍" in ev["event"]
+                or "朋比" in ev["event"] or "朋党之渐" in ev["event"]
+            )
+        ]
+        if notable:
+            lines.append("党争要事（可随文带出）：")
+            for ev in notable[-12:]:
+                lines.append(f"　{ev.get('time', '')}：{ev['event']}")
+
     def _phase_summary(self):
         """根据历代终局国运粗描全朝阶段。"""
         if not self.listjson:
@@ -776,6 +830,52 @@ class HistoryPromptMixin:
             parts.append("国祚未绝")
         return " → ".join(parts)
 
+    def _fall_reason_text(self):
+        """亡国缘由文案（dynasty_logic._dynasty_collapse 所记之口径）。"""
+        return {
+            "天命": "国势倾颓，纲纪日坏，卒至天命讫尽",
+            "绝嗣": "宗庙无主，大统遂绝",
+            "民变": "流贼破京，社稷倾覆",
+            "边衅": "胡骑破关，神州陆沉",
+        }.get(self.dynasty_fall_reason or "", "国势倾颓，天命讫尽")
+
+    def _build_crisis_section(self, lines):
+        """【十、流寇与边患】：义军始末与草原兴衰，供「流贼/北虏列传」取材。"""
+        rebels = getattr(self, "rebels", None) or []
+        steppe_khan = getattr(self, "steppe_khan", "")
+        steppe_strength = getattr(self, "steppe_strength", 0.0)
+        wokou = getattr(self, "wokou_active", False)
+        if not rebels and not steppe_khan and not wokou:
+            return
+        lines.append("")
+        lines.append("=" * 40)
+        lines.append(
+            "【十、流寇与边患（选用素材：可附「流贼传」「北虏始末」，亦可散入诸帝本纪）】"
+        )
+        if rebels:
+            for r in rebels[:12]:
+                rise = self.format_year_era(r.rise_year)
+                if r.status == "猖獗":
+                    end_txt = "至今未平"
+                else:
+                    end = self.format_year_era(r.end_year) if r.end_year is not None else "（不详）"
+                    end_txt = f"{end}{r.status}"
+                lines.append(
+                    f"{rise}，{r.region}乱起：渠帅{r.leader_name}"
+                    f"（{r.origin_note}），号「{r.banner}」——{end_txt}。"
+                )
+            if len(rebels) > 12:
+                lines.append(f"（余 {len(rebels) - 12} 股从略）")
+        if steppe_khan:
+            lines.append(
+                f"塞外：{steppe_khan}并吞诸部、自立为可汗，控弦之士数十万，"
+                f"终岁入犯（兵势约 {steppe_strength:.0f}）。"
+            )
+        elif steppe_strength >= 40:
+            lines.append("塞外：诸部离散，然边警时闻，互市时开时绝。")
+        if wokou:
+            lines.append("海上：倭寇连樯犯沿海诸郡，海道梗塞。")
+
     def _build_constraints(self, lines, n_emp, has_reigning):
         lines.append("【写作约束】")
         lines.append(
@@ -786,6 +886,7 @@ class HistoryPromptMixin:
             "2. 软演绎允许：性格、诏令细节、战场与宫廷情节——"
             "朝臣以【五、宰辅】所列首辅为准，可另虚构中下层官吏；"
             "科举状元名士可以【八、科举】所列为据；"
+            "党争恩怨可以【九、朋党】所列为据；"
             "须与各帝「史评」及国运盛衰方向一致。"
         )
         lines.append(
@@ -857,6 +958,8 @@ class HistoryPromptMixin:
             lines.append(f"盛衰阶段：{phase}")
         if self.dynasty_die:
             lines.append(f"天下大势（终局）：{self.dynasty_st or '（未知）'}")
+            fall = self._fall_reason_text()
+            lines.append(f"亡国缘由：{fall}")
             lines.append("结局：王朝已亡，国祚终结。")
         else:
             lines.append(f"天下大势（当下）：{self.dynasty_st or '（未知）'}")
@@ -881,6 +984,9 @@ class HistoryPromptMixin:
                 lines.append(
                     f"　　与前代：{self._describe_emperor_kinship(prev_emp, emp)}"
                 )
+                empress = emp.get("empress")
+                if empress:
+                    lines.append(f"　　皇后：{empress}")
                 lines.append(
                     f"　　年号：{nianhao}　在位约 {emp.get('jinian', 0)} 年　"
                     f"享年 {emp.get('age', 0)}　材具：{self._ability_label(emp.get('ab'))}"
@@ -918,6 +1024,12 @@ class HistoryPromptMixin:
 
         # —— 八、科举（选用素材）——
         self._build_exam_section(lines)
+
+        # —— 九、朋党（选用素材）——
+        self._build_party_section(lines)
+
+        # —— 十、流寇与边患（选用素材）——
+        self._build_crisis_section(lines)
 
         # —— 收束：输出要求 ——
         lines.append("")
