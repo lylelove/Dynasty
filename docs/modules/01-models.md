@@ -89,8 +89,9 @@ Person  ←  family 创建/查询/婚育
 不参与 prune。字段与语义见 [14-court.md](./14-court.md)、[15-local-gov.md](./15-local-gov.md)。
 
 - `Minister`：内阁 + 六部（尚书/侍郎）+ 九卿卿贰朝臣，`entry_year`（初仕）早于
-  `post_since_year`（现职就任）；`jiaxian`/`zengguan` 为三公三孤加衔与卒后赠官，
-  `dianGe` 为阁臣殿阁名号。
+  `post_since_year`（现职就任）；`jiaxian`/`zengguan` 为三公三孤加衔（**宫衔式**，
+  如「少师兼太子太师」）与卒后赠官，`dianGe` 为阁臣殿阁名号，`tejin` 为特进
+  殊恩（散阶越至特进光禄大夫），`benguan` 为阁臣本官（入阁前所任尚书）。
 - `LocalOfficial`：总督 / 巡抚 / 布政使 / 按察使 / 府尹 / 知府，另含 `province`
   （两京一十三省政区或总督辖区）、`prefecture`（所守之府，知府/府尹系具体
   府名）与 `merit`（政绩）。
@@ -104,9 +105,28 @@ Person  ←  family 创建/查询/婚育
 - `Party` 另有 `eunuch_allied` / `eunuch_allied_year`（附阉标记，见 [19-party.md](./19-party.md)）。
 - 两者共享 `roll_ability` 与 `roll_minister_death_age`（50–84）。
 
-## 5. 类 `RebelArmy`（V1.50）
+## 5. 类 `Scholar`（进士，V1.40）
+
+登科进士账（见 [18-exam.md](./18-exam.md)）：`tier`/`rank`（等第名次）、
+`exam_year`（及第 = 初仕起算）、`status`（候铨/释褐/老于候选/卒）、
+`appoint_note`（释褐去向）。**及第即授初等官职**（V1.70，见
+[26-career.md](./26-career.md)）：`junior_post`（现任初职，如「翰林院修撰」
+「刑部主事」）、`junior_province`（外任初职政区）、`junior_since_year`
+（起任年）、`junior_terms`（初等官职历任账）；释褐转任时由
+`career.carry_junior_terms` 并入 `Minister`/`LocalOfficial.junior_terms`。
+
+## 6. 类 `RebelArmy`（V1.50）
 
 流寇义军（见 [22-rebellion.md](./22-rebellion.md)）：渠帅姓名/材具、蜂起之地、
 旗号、兵势（0–120）、状态（猖獗/剿灭/受抚/星散）。独立于官员系统
 （不入 `next_official_id` 计数，无谥无仕途）；首领或取自落第老儒
 （`Scholar.status=老于候选` 者）。
+
+## V1.60 增补
+
+- `Person` 新字段：`female_rank`（女封等第：1公主/2郡主/3县主，0=宗女无封）、
+  `married`（女系婚配：驸马/仪宾/和亲可汗之名）、`is_diborn`（嫡出，皇后所生）、
+  `mother_name`（帝系子女生母）、`fief_region`（封国所在政区）、
+  `reckless_count`（愚王不法累计）。
+- `Minister` / `LocalOfficial` 新字段：`ambition`（野心 1–9，权臣之资）、
+  `integrity`（清望 1–9，贪墨之防/谥号之衡）。跨系统转任随人转移。

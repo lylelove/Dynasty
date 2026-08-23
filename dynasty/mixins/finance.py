@@ -18,6 +18,11 @@ OFFICIAL_PAY_PER_HEAD = 0.4    # 官俸：朝臣/地方/武官每员岁俸
 TROOP_PAY_PER_SEAT = 4.0       # 军饷：每武官席位所部粮饷（都督/总兵/都司/缇帅）
 # 宗禄（万两/人·年）：亲王之国岁禄万石，郡王减半，将军中尉递减
 CLAN_STIPEND_BY_RANK = {1: 8.0, 2: 4.0, 3: 1.5, 4: 1.2, 5: 1.0, 6: 0.6, 7: 0.5, 8: 0.4}
+# 女封岁禄（万两/人·年）：公主汤沐邑例厚，郡主县主递减
+FEMALE_STIPEND_BY_RANK = {1: 0.6, 2: 0.4, 3: 0.25}
+# 欠饷兵变：库竭而军备亦弛，戍卒哗变（边镇索饷）
+MUTINY_JUNBEI_LEVEL = 30.0
+MUTINY_CHANCE = 0.10
 
 # 亏空连锁阈值
 DEFICIT_LOW_TREASURY = 200.0   # 存银低于此视同亏空之年
@@ -41,8 +46,11 @@ class FinanceMixin:
         net = income - expense
         self.treasury = max(0.0, self.treasury + net)
         self.last_fiscal_net = round(net, 1)
+        # 宗禄占岁入之比（宗室生育闸门与裁禄之议取用，见 family.py）
+        self._clan_stipend_ratio = round(self._clan_stipend_total / max(1.0, income), 3)
 
         self._finance_deficit_chain()
+        self._finance_mutiny_check()
         self._finance_relief()
         self._finance_mine_tax()
 
@@ -62,7 +70,10 @@ class FinanceMixin:
         return TAX_BASE * max(0.3, min(1.35, factor))
 
     def _fiscal_expense(self):
-        """岁出：官俸有定、军饷随边警、宗禄随宗室人口蕃衍而浩繁。"""
+        """岁出：官俸有定、军饷随边警、宗禄随宗室人口蕃衍而浩繁。
+
+        宗禄含男系八等与女封（公主郡主县主）——宗口与帝女皆食国储。
+        """
         heads = (
             len([m for m in self.ministers if m.is_alive and not m.retired])
             + len([o for o in self.local_officials if o.is_alive and not o.retired])
@@ -73,9 +84,16 @@ class FinanceMixin:
         # 宗禄：在世宗室按爵等支岁禄
         stipend = 0.0
         for p in self.people:
-            if not p.is_alive or p.title_rank <= 0:
+            if not p.is_alive:
+                continue
+            if p.gender == "F":
+                if p.female_rank:
+                    stipend += FEMALE_STIPEND_BY_RANK.get(p.female_rank, 0.2)
+                continue
+            if p.title_rank <= 0:
                 continue
             stipend += CLAN_STIPEND_BY_RANK.get(p.title_rank, 0.3)
+        self._clan_stipend_total = stipend
         expense += stipend
         # 边警剿饷：本年外衅流寇之耗（foreign/rebellion 直接累入）
         expense += getattr(self, "_war_cost_this_year", 0.0)
@@ -103,6 +121,25 @@ class FinanceMixin:
             self.bump_dim(DIM_JUNBEI, -3.0)
             self._append_finance_event(
                 "太仓库竭，京营边镇饷银积欠经年，士卒有菜色。",
+            )
+
+    def _finance_mutiny_check(self):
+        """欠饷兵变：库竭而军备亦弛，戍卒鼓噪索饷，边镇骚然。
+
+        与欠饷连锁相表里——欠饷伤军备，军备既弛而库犹竭，则兵变作。
+        """
+        if (
+            self.treasury <= 1.0
+            and self.get_dim(DIM_JUNBEI) <= MUTINY_JUNBEI_LEVEL
+            and random.random() < MUTINY_CHANCE
+        ):
+            self.bump_dim(DIM_JUNBEI, -2.0)
+            self.bump_dim(DIM_MINLI, -1.0)
+            self.dynasty_hp = max(1.0, self.dynasty_hp - 1.0)
+            self._append_finance_event(
+                "边镇戍卒以积欠饷银鼓噪哗变，杀官据城，旋经抚谕而定，"
+                "然军心之坏自此始。",
+                notable=True,
             )
 
     def _finance_relief(self):

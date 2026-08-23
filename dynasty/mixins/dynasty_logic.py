@@ -154,6 +154,8 @@ class DynastyLogicMixin:
             self.dynasty_hp += (self._local_gov_avg_ability() - 5.0) * 0.04
             # 武备弛张：良将镇边御虏、庸帅丧师失地（约 ±0.12/年）
             self.dynasty_hp += (self._military_avg_ability() - 5.0) * 0.03
+            # 宗室辅政：主暗而贤王入朝，匡扶之力（见 family._clan_politics）
+            self.dynasty_hp += self.clan_regent_bonus()
             # 国势四维之牵动：民力吏治军备财赋之盈耗（见 dimensions.py，极值合计约 ±0.8/年）
             self.dynasty_hp += self.dims_fortune_delta()
             self.dynasty_age += 1
@@ -208,129 +210,12 @@ class DynastyLogicMixin:
         self._record_emperor()
 
     def gamemin_dynasty_new(self):
-        self.people = []
-        self.people_by_id = {}
-        self.next_pid = 1
-        self.current_emperor_pid = None
-        self.next_emperor_pid = None
+        # 本局可变状态统一自权威表复位（state.STATE_FIELD_DEFAULTS）：
+        # 人物、朝廷、地方、武备、内臣、朋党、科举、四维财赋流寇外患后妃帝德、
+        # 纪事与已用名号一次性清账——增删状态字段只须改那张表，此处不再手工同步
+        # （历史上「三处同步」漏一字即生僵尸王朝之 bug）。
+        self.apply_state_defaults()
         self.reset_tang_pools()
-        self.dynasty_age = 0
-        self.jinian = 1
-        self.listjson = []
-        self.current_emperor_nianhao_history = []
-        self.dynasty_hp_history = []
-        self.year = 0
-        self.emperor_id = 1
-        self.event_happened = [{"time": "", "event": ""}]
-        self.used_shihao = []
-        self.used_miaohao = []
-        self.used_emperor_names = []
-        self.used_person_names = set()
-        self.used_nianhao = []
-        self.used_zunhao = []
-        self.used_prince_shihao = set()
-        self._reign_mingjun_floor_used = False
-        self.emperor_zunhao = ""
-        self.emperor_zunhao_frags = []
-        self.zunhao_last_add_year = 0
-        self.shihao = ""
-        self.miaohao = ""
-        self.verdict = ""
-        # 亡国标志必须在此复位：直接调用本函数重开（不经 dio2）时，
-        # 残留的 dynasty_die=True 会使 _dynasty_collapse 的防重复守卫
-        # 静默返回，国运归零而终局永不落地（僵尸王朝）
-        self.dynasty_die = False
-        self.dynasty_fall_reason = ""
-        self.emperor_die = False
-        self.zibei_poem = ""
-        self.initial_dynasty_hp = 100
-        self.reign_peak_dynasty_hp = 100
-        self.reign_trough_dynasty_hp = 100
-        self.founder_name = ""
-        self.founder_nianhao = ""
-        # 上局残留的年度事件快照必须清空：gamestart() 在首次 event_happen() 之前
-        # 就会经 init_court()/record_dynasty_hp_history() 走 `self.d_time or ...`
-        # 分支，不清空则新朝开国纪事会带上前朝年号
-        self.d_time = ""
-        self.d_event = ""
-        self.d_emperor = ""
-        # 朝廷：与 init_game_state() 中的声明保持一致
-        from dynasty.mixins.court import POST_SHOUFU, empty_post_history
-        self.ministers = []
-        self.next_official_id = 1
-        self.court_posts = {}
-        self.post_history = empty_post_history()
-        self.shoufu_history = self.post_history[POST_SHOUFU]
-        self.used_minister_shihao = set()
-        self.court_last_emperor_id = None
-
-        # 地方官：与 init_game_state() 中的声明保持一致
-        from dynasty.mixins.local_gov import empty_local_post_history
-        self.local_officials = []
-        self.local_posts = {}
-        self.local_post_history = empty_local_post_history()
-        self.used_local_shihao = set()
-
-        # 武官：与 init_game_state() 中的声明保持一致
-        from dynasty.mixins.military import empty_military_post_history
-        self.military_officials = []
-        self.military_posts = {}
-        self.military_post_history = empty_military_post_history()
-        self.used_military_shihao = set()
-
-        # 内臣：与 init_game_state() 中的声明保持一致
-        from dynasty.mixins.eunuch import empty_eunuch_post_history
-        self.eunuchs = []
-        self.eunuch_posts = {}
-        self.eunuch_post_history = empty_eunuch_post_history()
-        self.eunuch_last_emperor_id = None
-
-        # 朋党：与 init_game_state() 中的声明保持一致
-        self.parties = []
-        self.next_party_id = 1
-        self.party_events = []
-        self.used_party_names = set()
-        self.party_last_found_year = 0
-        self.party_last_emperor_id = None
-        self._party_buckets = {}
-        self._party_unaffiliated = []
-
-        # 科举：与 init_game_state() 中的声明保持一致
-        self.exam_sessions = []
-        self.scholars = []
-        self.next_exam_year = 1
-        self.exam_last_emperor_id = None
-
-        # 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德：与 init_game_state() 保持一致
-        self.dims = {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}
-        self.event_chain_flags = {}
-        self.treasury = 800.0
-        self.last_fiscal_net = 0.0
-        self.deficit_years = 0
-        self.mine_tax_active = False
-        self.mine_tax_year = 0
-        self._extra_tax_active = False
-        self._war_cost_this_year = 0.0
-        self.rebels = []
-        self.next_rebel_id = 1
-        self.rebel_last_rise_year = 0
-        self.steppe_khan = ""
-        self.steppe_strength = 30.0
-        self.steppe_unify_not_before = 40
-        self.wokou_active = False
-        self.empress_name = ""
-        self.consort_names = []
-        self.dowager_name = ""
-        self.dowager_alive = False
-        self.waiqi = []
-        self.harem_last_emperor_id = None
-        self.emperor_empress = {}
-        self.minor_accession = False
-        self.education_done = True
-        self.reclusion_years = 0
-        self.emperor_reclusive = False
-        self.last_jingcha_year = -6
-        self.dynasty_fall_reason = ""
 
     def dynasty_function_st(self):
         if self.dynasty_die:

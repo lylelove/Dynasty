@@ -1,47 +1,18 @@
 # -*- coding: utf-8 -*-
-"""一局游戏的运行时状态初始化（人物列表、国祚、事件、已用名号等）。"""
+"""一局游戏的运行时状态初始化（人物列表、国祚、事件、已用名号等）。
+
+可变状态的唯一权威表为 STATE_FIELD_DEFAULTS（本文件底部）：
+开局（init_game_state）、亡国重开（gamemin_dynasty_new）与存档缺省迁移
+（persistence.apply_save_payload）三处共用同一张表，不再各自手工维护
+字段清单——历史上「三处同步」漏一字即生僵尸王朝之 bug。
+"""
 
 
 class GameStateMixin:
     """一局游戏的运行时状态初始化（人物列表、国祚、事件、已用名号等）。"""
 
     def init_game_state(self):
-        self.people = []
-        self.people_by_id = {}
-        self.next_pid = 1
-        self.current_emperor_pid = None
-        self.next_emperor_pid = None
-
-        self.ongame = True
-        self.emperor_die = False
-        self.dynasty_die = False
-        self.emperor_id = 1
-        self.emperor_age = 0
-        self.emperor_hp = 0
-        self.emperor_ab = 0
-        self.dynasty_age = 0
-        self.dynasty_st = ""
-        self.dynasty_hp = 0
-        self.jinian = 1
-        self.dynasty = ""
-        self.emperor = ""
-        self.yearNumber = ""
-        self.emperor_zunhao = ""
-        # 尊号碎片（在位加号时累加）与上次上号之年（绝对纪年）
-        self.emperor_zunhao_frags = []
-        self.zunhao_last_add_year = 0
-        # 开局快照（换代后 self.emperor 会变，国史提示词仍用开国信息）
-        self.founder_name = ""
-        self.founder_nianhao = ""
-        self.amuse = 50
-        self.hardworking = 50
-        self.year = 0
-        self.listjson = []
-        self.current_emperor_nianhao_history = []
-        # 逐年国运轨迹：[{year, hp, emperor, emperor_id, nianhao, jinian}]，供王朝国运图
-        self.dynasty_hp_history = []
-
-        # Name and title lists
+        # —— 静态资源与词库（不随亡国重开变化）——
         self.dynasty_name = ["夏","商","周","秦","汉","晋","隋","唐","宋","元","明","清"]
         self.init_tang_resources()
         self.emperor_firstname = ""
@@ -49,128 +20,20 @@ class GameStateMixin:
         self.zibei_poem = ""
         from dynasty.nianhao_data import NIANHAO_NAMES
         self.yearNumber_list = list(NIANHAO_NAMES)
-        self.shihao = ""
-        self.miaohao = ""
-        self.verdict = ""
-        self.used_shihao = []
-        self.used_miaohao = []
-        self.used_emperor_names = []
-        self.used_person_names = set()
-        self.used_nianhao = []
-        self.used_zunhao = []
-        self.used_prince_shihao = set()  # 已授宗室谥（一朝尽量不重谥）
-        self.initial_dynasty_hp = 100
-        # 本帝在位国运轨迹（登基快照 + 峰值/谷值），供谥庙功绩评定
-        self.reign_peak_dynasty_hp = 100
-        self.reign_trough_dynasty_hp = 100
 
-        # 朝廷（内阁 + 六部）——重开时须在 gamemin_dynasty_new() 同步重置
-        self.ministers = []          # 所有朝臣（含已故/致仕），Minister 对象
-        # 朝臣与地方官共用同一 ID 计数：跨系统升迁/贬谪时引用唯一可查
-        self.next_official_id = 1
-        self.court_posts = {}        # 官职名 -> minister id（None=虚位）
-        # 各职历任：{post: [{mid, name, ability, start_year, end_year, exit}]}
-        # shoufu_history 与 post_history["首辅"] 为同一列表引用
-        from dynasty.mixins.court import POST_SHOUFU, empty_post_history
-        self.post_history = empty_post_history()
-        self.shoufu_history = self.post_history[POST_SHOUFU]
-        self.used_minister_shihao = set()  # 已授朝臣谥号（一朝不重谥）
-        self.court_last_emperor_id = None  # 察觉换代用（新君或罢前朝首辅）
+        # —— 玩家输入（滑块跨局保留，不入重置表）——
+        self.amuse = 50
+        self.hardworking = 50
 
-        # 地方官（两京一十三省，下至知府）——重开时须在 gamemin_dynasty_new() 同步重置
-        self.local_officials = []          # 所有地方官（含已故/致仕/候擢），LocalOfficial 对象
-        self.local_posts = {}              # (region, post, seat) -> official id（None=虚位；府级席位 seat=府名）
-        # 各职历任：{(region, post, seat): [{mid, name, ability, province, post, seat, start_year, end_year, exit}]}
-        from dynasty.mixins.local_gov import empty_local_post_history
-        self.local_post_history = empty_local_post_history()
-        self.used_local_shihao = set()     # 已授地方官谥号
+        # —— 界面显示用当朝名号（重开不在此复位，由 gamestart 覆写）——
+        self.dynasty = ""
+        self.emperor = ""
+        self.yearNumber = ""
 
-        # 武官（五军都督府/九边总兵/锦衣卫）——重开时须在 gamemin_dynasty_new() 同步重置
-        self.military_officials = []       # 所有武官（含已故/去职），MilitaryOfficial 对象
-        self.military_posts = {}           # (station, post, index) -> official id（None=虚位）
-        # 各席历任：{(station, post, index): [{mid, name, ability, station, post, start_year, end_year, exit}]}
-        from dynasty.mixins.military import empty_military_post_history
-        self.military_post_history = empty_military_post_history()
-        self.used_military_shihao = set()  # 已授武臣谥号
+        # —— 本局可变状态：全部来自权威表 ——
+        self.apply_state_defaults()
 
-        # 内臣（司礼监/东厂）——重开时须在 gamemin_dynasty_new() 同步重置
-        self.eunuchs = []                  # 所有内臣（含已故/退闲），EunuchOfficial 对象
-        self.eunuch_posts = {}             # post -> eunuch id（None=虚位）
-        # 各席历任：{post: [{mid, name, ability, start_year, end_year, exit}]}
-        from dynasty.mixins.eunuch import empty_eunuch_post_history
-        self.eunuch_post_history = empty_eunuch_post_history()
-        self.eunuch_last_emperor_id = None  # 察觉换代用（新君处置前朝近侍）
-
-        # 朋党（党争）——重开时须在 gamemin_dynasty_new() 同步重置
-        # 成员归属记在官员 party_id 上（跨系统转任随人转移），此处存党派沿革
-        self.parties = []                  # 所有党派（含已散），Party 对象
-        self.next_party_id = 1
-        self.party_events = []             # 党争纪事：{time, year, party_id, party, event}
-        self.used_party_names = set()      # 已用党名（一朝不重名）
-        self.party_last_found_year = 0     # 上次立党之年（间隔控制）
-        self.party_last_emperor_id = None  # 察觉换代用（新君清算/抑党）
-        # 成员桶（年内两次单遍扫描的缓存，见 party.py；避免逐年反复全量扫描）
-        self._party_buckets = {}
-        self._party_unaffiliated = []
-
-        # 科举（三年一科）——重开时须在 gamemin_dynasty_new() 同步重置
-        self.exam_sessions = []            # 历科记录：{year, time, chief, 三鼎甲, total, note, scholar_ids}
-        self.scholars = []                 # 登科录：全部进士（含已释褐/卒），Scholar 对象
-        self.next_exam_year = 1            # 下一科之年（三年一科，恩科可提前）
-        self.exam_last_emperor_id = None   # 察觉换代用（新君即位次年或开恩科）
-
-        # ===== 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德（重开时须同步重置）=====
-        # 国势四维：民力/吏治/军备/财赋，各 0–100，60 为中平；国运受其牵动
-        # （见 mixins/dimensions.py；「财赋」一维由国库存银折算，见 mixins/finance.py）
-        self.dims = {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}
-        # 事件连锁旗标：{旗标名: True}（如「河患」「流民」，条件事件的开关）
-        self.event_chain_flags = {}
-
-        # 财赋系统（mixins/finance.py）：国库存银（万两）与亏空连锁
-        self.treasury = 800.0            # 国库存银
-        self.last_fiscal_net = 0.0       # 上年度净入（万两，展示用）
-        self.deficit_years = 0           # 连续亏空之年
-        self.mine_tax_active = False     # 矿监税使在征
-        self.mine_tax_year = 0           # 开征之年
-        self._extra_tax_active = False   # 加派在征（亏空连锁，见 finance.py）
-        self._war_cost_this_year = 0.0   # 本年临时军费（边警剿饷，foreign/rebellion 累入）
-
-        # 流寇义军（mixins/rebellion.py）
-        self.rebels = []                 # 所有义军（含已了结），RebelArmy 对象
-        self.next_rebel_id = 1
-        self.rebel_last_rise_year = 0    # 上次蜂起之年（间隔控制）
-
-        # 外患（mixins/foreign.py）：草原兵势与倭警
-        self.steppe_khan = ""            # 草原可汗名号（空=诸部离散）
-        self.steppe_strength = 30.0      # 草原兵势 0–100
-        self.steppe_unify_not_before = 40  # 下次「草原一统」最早之年
-        self.wokou_active = False        # 倭警
-        self.tributary_names = ["高丽", "安南", "琉球", "占城", "暹罗", "爪哇", "真腊", "苏禄", "渤泥"]
-
-        # 后妃外戚（mixins/harem.py）
-        self.empress_name = ""           # 今皇后
-        self.consort_names = []          # 诸妃（姓名）
-        self.dowager_name = ""           # 太后（先帝后在世则记名）
-        self.dowager_alive = False
-        self.waiqi = []                  # 外戚 [{name, relation, power, alive, jue}]
-        self.harem_last_emperor_id = None  # 察觉换代用（册后/清算外戚）
-        self.emperor_empress = {}        # {emperor_id: 皇后名}（史册用）
-
-        # 帝德（幼帝教育 / 怠政堕落，见 emperor.py 与 harem.py）
-        self.minor_accession = False     # 本帝以幼冲登基（<14 岁）
-        self.education_done = True       # 亲政教育已结算
-        self.reclusion_years = 0         # 声色高位连续之年（堕落计数）
-        self.emperor_reclusive = False   # 深居禁中（怠政状态，权宦易炽）
-
-        # 京察（mixins/party.py 党争深化）：六年一察，上次京察之年
-        self.last_jingcha_year = -6
-
-        # 亡国缘由（""=未亡；天命/绝嗣/民变/边衅，供结束界面与国史提示词）
-        self.dynasty_fall_reason = ""
-
-        # Event System
-        self.event_id = 0
-        self.event_happened = [{"time": "", "event": ""}]
+        # —— 年度事件模板（静态内容 + 四维联动叠加，属规则而非状态）——
         self.event_list = [
             {"time": "", "event": "今年无事发生。", "emperor_hp_change": 0, "dynasty_hp_change": 0},
             {"time": "", "event": "今年无事发生。", "emperor_hp_change": 0, "dynasty_hp_change": 0},
@@ -301,9 +164,177 @@ class GameStateMixin:
                     _evt.setdefault("dim_change", {}).update(_dims)
                     break
 
-        self.data_emperor_hp_change = 0
-        self.data_dynasty_hp_change = 0
-        self.d_time = ""
-        self.d_event = ""
-        self.d_emperor = ""
-        self.d_event_id = 0
+    def apply_state_defaults(self):
+        """按权威表复位全部本局可变状态（开局 / 亡国重开 / 读档缺省三处共用）。
+
+        表内顺序沿用历史书写顺序（宗室 → 朝廷 → 地方 → 武备 → 内臣 →
+        朋党 → 科举 → 四维财赋流寇外患后妃帝德），增删字段只改这一处。
+
+        含四本历任账（post_history 等）与首辅别名的整体重建——
+        shoufu_history 与 post_history["首辅"] 必须同批还原为同一列表。
+        """
+        for name, factory in STATE_FIELD_DEFAULTS:
+            setattr(self, name, factory())
+        (post_history, local_post_history, military_post_history,
+         eunuch_post_history, POST_SHOUFU) = _default_post_histories()
+        self.post_history = post_history
+        self.local_post_history = local_post_history
+        self.military_post_history = military_post_history
+        self.eunuch_post_history = eunuch_post_history
+        self.shoufu_history = self.post_history[POST_SHOUFU]
+
+
+def _default_post_histories():
+    """朝廷 / 地方 / 武官 / 内臣四本历任账及其别名（延迟导入避免循环依赖）。"""
+    from dynasty.mixins.court import POST_SHOUFU, empty_post_history
+    from dynasty.mixins.local_gov import empty_local_post_history
+    from dynasty.mixins.military import empty_military_post_history
+    from dynasty.mixins.eunuch import empty_eunuch_post_history
+    return empty_post_history(), empty_local_post_history(), \
+        empty_military_post_history(), empty_eunuch_post_history(), POST_SHOUFU
+
+
+# 本局可变状态权威表：(字段名, 默认值工厂)。
+# 开局、亡国重开、读档缺省迁移皆以此为唯一来源——新增状态字段只须在此登记。
+STATE_FIELD_DEFAULTS = [
+    # —— 宗室与皇位 ——
+    ("people", list),
+    ("people_by_id", dict),
+    ("next_pid", lambda: 1),
+    ("current_emperor_pid", lambda: None),
+    ("next_emperor_pid", lambda: None),
+    ("ongame", lambda: True),
+    ("emperor_die", lambda: False),
+    ("dynasty_die", lambda: False),
+    ("emperor_id", lambda: 1),
+    ("emperor_age", lambda: 0),
+    ("emperor_hp", lambda: 0),
+    ("emperor_ab", lambda: 0),
+    ("dynasty_age", lambda: 0),
+    ("dynasty_st", lambda: ""),
+    ("dynasty_hp", lambda: 0),
+    ("jinian", lambda: 1),
+    ("emperor_zunhao", lambda: ""),
+    # 尊号碎片（在位加号时累加）与上次上号之年（绝对纪年）
+    ("emperor_zunhao_frags", list),
+    ("zunhao_last_add_year", lambda: 0),
+    # 开局快照（换代后 self.emperor 会变，国史提示词仍用开国信息）
+    ("founder_name", lambda: ""),
+    ("founder_nianhao", lambda: ""),
+    ("year", lambda: 0),
+    ("listjson", list),
+    ("current_emperor_nianhao_history", list),
+    # 逐年国运轨迹：[{year, hp, emperor, emperor_id, nianhao, jinian}]，供王朝国运图
+    ("dynasty_hp_history", list),
+    ("shihao", lambda: ""),
+    ("miaohao", lambda: ""),
+    ("verdict", lambda: ""),
+    ("used_shihao", list),
+    ("used_miaohao", list),
+    ("used_emperor_names", list),
+    ("used_person_names", set),
+    ("used_nianhao", list),
+    ("used_zunhao", list),
+    ("used_prince_shihao", set),       # 已授宗室谥（一朝尽量不重谥）
+    ("initial_dynasty_hp", lambda: 100),
+    # 本帝在位国运轨迹（登基快照 + 峰值/谷值），供谥庙功绩评定
+    ("reign_peak_dynasty_hp", lambda: 100),
+    ("reign_trough_dynasty_hp", lambda: 100),
+    ("_reign_mingjun_floor_used", lambda: False),
+    # —— 宗室政治（贤王辅政 / 愚王生事，见 mixins/family.py）——
+    ("clan_regent_pid", lambda: None),
+    ("clan_regent_emperor_id", lambda: None),
+
+    # —— 朝廷（内阁 + 六部）——
+    ("ministers", list),               # 所有朝臣（含已故/致仕），Minister 对象
+    # 朝臣与地方官共用同一 ID 计数：跨系统升迁/贬谪时引用唯一可查
+    ("next_official_id", lambda: 1),
+    ("court_posts", dict),             # 官职名 -> minister id（None=虚位）
+    ("used_minister_shihao", set),     # 已授朝臣谥号（一朝不重谥）
+    ("court_last_emperor_id", lambda: None),
+
+    # —— 地方官（两京一十三省）——
+    ("local_officials", list),
+    ("local_posts", dict),
+    ("used_local_shihao", set),
+
+    # —— 武官（五军都督府/九边总兵/锦衣卫）——
+    ("military_officials", list),
+    ("military_posts", dict),
+    ("used_military_shihao", set),
+
+    # —— 内臣（司礼监/东厂）——
+    ("eunuchs", list),
+    ("eunuch_posts", dict),
+    ("eunuch_last_emperor_id", lambda: None),
+
+    # —— 朋党（党争）——
+    ("parties", list),
+    ("next_party_id", lambda: 1),
+    ("party_events", list),
+    ("used_party_names", set),
+    ("party_last_found_year", lambda: 0),
+    ("party_last_emperor_id", lambda: None),
+    ("last_jingcha_year", lambda: -6),
+    # 成员桶（年内两次单遍扫描的缓存，见 party.py）
+    ("_party_buckets", dict),
+    ("_party_unaffiliated", list),
+
+    # —— 科举（三年一科）——
+    ("exam_sessions", list),
+    ("scholars", list),
+    ("next_exam_year", lambda: 1),
+    ("exam_last_emperor_id", lambda: None),
+
+    # —— 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德 ——
+    ("dims", lambda: {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}),
+    ("event_chain_flags", dict),
+    ("treasury", lambda: 800.0),
+    ("last_fiscal_net", lambda: 0.0),
+    ("deficit_years", lambda: 0),
+    ("mine_tax_active", lambda: False),
+    ("mine_tax_year", lambda: 0),
+    ("_extra_tax_active", lambda: False),
+    ("_war_cost_this_year", lambda: 0.0),
+    ("_clan_stipend_ratio", lambda: 0.0),   # 宗禄占岁入之比（finance 逐年结算）
+    ("rebels", list),
+    ("next_rebel_id", lambda: 1),
+    ("rebel_last_rise_year", lambda: 0),
+    ("steppe_khan", lambda: ""),
+    ("steppe_strength", lambda: 30.0),
+    ("steppe_unify_not_before", lambda: 40),
+    ("wokou_active", lambda: False),
+    ("tributary_names", lambda: [
+        "高丽", "安南", "琉球", "占城", "暹罗", "爪哇", "真腊", "苏禄", "渤泥",
+    ]),
+    # 和亲（公主联虏，见 foreign.py / family.py）
+    ("steppe_heqin_khan", lambda: ""),   # 与之和亲的可汗（空=无和亲之约）
+    ("steppe_heqin_year", lambda: 0),
+    ("heqin_last_year", lambda: 0),
+    # 后妃外戚
+    ("empress_name", lambda: ""),
+    ("consort_names", list),
+    ("dowager_name", lambda: ""),
+    ("dowager_alive", lambda: False),
+    ("waiqi", list),
+    ("harem_last_emperor_id", lambda: None),
+    ("emperor_empress", dict),
+    # 帝德（幼帝教育 / 怠政堕落）
+    ("minor_accession", lambda: False),
+    ("education_done", lambda: True),
+    ("reclusion_years", lambda: 0),
+    ("emperor_reclusive", lambda: False),
+
+    # —— 亡国缘由（""=未亡；天命/绝嗣/民变/边衅）——
+    ("dynasty_fall_reason", lambda: ""),
+
+    # —— 年度事件快照 ——
+    ("event_id", lambda: 0),
+    ("event_happened", lambda: [{"time": "", "event": ""}]),
+    ("data_emperor_hp_change", lambda: 0),
+    ("data_dynasty_hp_change", lambda: 0),
+    ("d_time", lambda: ""),
+    ("d_event", lambda: ""),
+    ("d_emperor", lambda: ""),
+    ("d_event_id", lambda: 0),
+]

@@ -27,6 +27,14 @@ WOKOU_FIRST_YEAR = 60                # 承平日久，海防浸弛，倭患渐�
 WOKOU_JUNBEI_LEVEL = 45.0            # 武备耗敝至此，倭警易动
 WOKOU_PACIFY_LEVEL = 60.0            # 武备复修至此，倭患可平
 
+# 和亲（公主联虏）：虏势方张而边备不修，朝乃议和亲以纾边患
+HEQIN_MIN_STRENGTH = 55.0            # 虏势至此，方有请婚之望
+HEQIN_COOLDOWN = 15                  # 两次和亲最小间隔（年）
+HEQIN_CHANCE = 0.25
+HEQIN_RAID_RELIEF = 0.05             # 和亲在约：入寇概率之减
+HEQIN_ANNUAL_TRIBUTE = 30.0          # 岁币（万两/年，入当年度支）
+HEQIN_STRENGTH_RELIEF = 12.0         # 尚主之后，虏势稍戢
+
 # 草原部姓（虚构架空，不系于一代）：可汗名号 = 部姓 + 名
 STEPPE_CLANS = ["拓跋", "宇文", "慕容", "贺兰", "库莫", "柔然", "铁勒"]
 STEPPE_GIVEN = [
@@ -42,26 +50,46 @@ class ForeignMixin:
         if not self.ongame and self.dynasty_die:
             return
         self._steppe_yearly()
+        self._heqin_check()
         self._steppe_raid_check()
         self._steppe_breach_check()
         self._wokou_yearly()
         self._tributary_flavor()
+
+    def heqin_active(self):
+        """和亲之约是否在（约系于可汗其人：可汗亡则约绝）。"""
+        return bool(
+            self.steppe_khan
+            and self.steppe_heqin_khan == self.steppe_khan
+        )
 
     # —— 草原 ——
 
     def _steppe_yearly(self):
         """草原消长：衰世则诸部坐大，盛世则离散互攻。"""
         if self.steppe_khan:
+            # 和亲岁币：约在则年年输币（入当年度支）
+            if self.heqin_active():
+                self.charge_war_cost(HEQIN_ANNUAL_TRIBUTE)
             self.steppe_strength += random.uniform(-2.0, 2.5)
             if self.dynasty_hp < 40.0:
                 self.steppe_strength += 1.5      # 中国多故，虏得并力
             if self.steppe_strength < 20.0:
                 # 可汗之政衰，诸部复离散
+                heqin_broken = self.heqin_active()
                 self._append_foreign_event(
                     f"草原诸部叛{self.steppe_khan}，可汗为部人所杀，"
                     f"塞外复分为诸部，互市如故。",
                 )
+                if heqin_broken:
+                    self.record_person_event(
+                        f"可汗{self.steppe_khan}为部人所杀，和亲之约遂绝，"
+                        f"所尚公主不知所终，闻者哀之。",
+                        subject=self.steppe_heqin_khan,
+                        subject_role="可汗",
+                    )
                 self.steppe_khan = ""
+                self.steppe_heqin_khan = ""
                 self.steppe_strength = max(15.0, self.steppe_strength)
                 self.steppe_unify_not_before = self.year + 20
                 return
@@ -72,6 +100,8 @@ class ForeignMixin:
                 and random.random() < STEPPE_UNIFY_CHANCE
             ):
                 self.steppe_khan = self._roll_steppe_khan()
+                # 新可汗不承前约
+                self.steppe_heqin_khan = ""
                 self.steppe_strength = max(STEPPE_UNIFY_STRENGTH, self.steppe_strength + 25.0)
                 self._append_foreign_event(
                     f"草原雄桀{self.steppe_khan}并吞诸部，自立为可汗，"
@@ -79,6 +109,46 @@ class ForeignMixin:
                     notable=True,
                 )
         self.steppe_strength = max(10.0, min(100.0, self.steppe_strength))
+
+    # —— 和亲 ——
+
+    def _heqin_check(self):
+        """和亲之议：虏势方张、边备不修或库竭，乃以公主联虏。
+
+        和亲之后：虏势稍戢、入寇概率递减，而岁币年年输纳（见
+        _steppe_yearly）；约系于可汗其人，可汗亡则约绝。
+        帝女亲者先（不得已而用宗女——宗女亦封公主下嫁）。
+        """
+        if not self.steppe_khan or self.heqin_active():
+            return
+        if self.steppe_strength < HEQIN_MIN_STRENGTH:
+            return
+        # 边备修明、库藏充盈，则无和亲之理（二者皆裕方拒婚）
+        if self.get_dim(DIM_JUNBEI) > 55.0 and self.treasury > 800.0:
+            return
+        if self.year - getattr(self, "heqin_last_year", 0) < HEQIN_COOLDOWN:
+            return
+        princess = self.find_marriageable_princess(12, 28)
+        if princess is None:
+            return
+        if random.random() >= HEQIN_CHANCE:
+            return
+
+        is_imperial = princess.female_rank == 1
+        princess.married = self.steppe_khan
+        self.steppe_heqin_khan = self.steppe_khan
+        self.steppe_heqin_year = self.year
+        self.heqin_last_year = self.year
+        self.steppe_strength = max(
+            20.0, self.steppe_strength - HEQIN_STRENGTH_RELIEF,
+        )
+        self.record_person_event(
+            (f"虏势方张，边备不修，朝议和亲：以公主{princess.name}" if is_imperial
+             else f"虏势方张，边备不修，朝议和亲：以宗女{princess.name}封公主")
+            + f"妻可汗{self.steppe_khan}，岁币银帛有数，边烽稍息。",
+            subject=princess.name,
+            subject_role="和亲公主",
+        )
 
     def _roll_steppe_khan(self):
         return random.choice(STEPPE_CLANS) + random.choice(STEPPE_GIVEN)
@@ -88,6 +158,8 @@ class ForeignMixin:
         chance = STEPPE_RAID_BASE + self.steppe_strength / 400.0 - self.get_dim(DIM_JUNBEI) / 500.0
         if self.steppe_khan:
             chance += 0.03
+        if self.heqin_active():
+            chance -= HEQIN_RAID_RELIEF     # 和亲在约，边烽稍息
         if random.random() >= max(0.02, chance):
             return
         junbei = self.get_dim(DIM_JUNBEI)

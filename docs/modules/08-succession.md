@@ -71,3 +71,9 @@
 ```
 
 修改继承法时务必同时检查 `titles.gamemin_family_shihao_titles` 与 `emperor.gamemin_emperor`。
+
+## V1.60 增补：真·嫡长
+
+`get_sons_by_birth` 排序改为（嫡出优先 → 出生年 → id）。帝系子女生母由
+family 落库（皇后所出 `is_diborn=True`），储君与兄终弟及皆循「嫡长 → 代位」；
+非帝宗室不记嫡庶、概从长幼，行为不变。

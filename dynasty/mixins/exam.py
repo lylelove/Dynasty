@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """科举系统：三年一科（会试+殿试）开科取士、恩科与科场案、候铨进士
-老化、释褐入仕（知府外放 / 卿贰擢用），进士经升迁链可至封疆拜相。"""
+老化、及第即授初等官职（修撰/编修/庶吉士/主事/知县等）、考满循资升转、
+释褐擢用（知府外放 / 卿贰擢用），进士经升迁链可至封疆拜相。"""
 import math
 import random
 
@@ -8,6 +9,7 @@ from dynasty.models import (
     LocalOfficial, Minister, Scholar, SCHOLAR_STATUS_AGED_OUT,
     SCHOLAR_STATUS_APPOINTED, SCHOLAR_STATUS_DEAD, SCHOLAR_STATUS_WAITING,
 )
+from dynasty.mixins.career import PROV_BASES, junior_base
 from dynasty.mixins.court import (
     POST_LIBU_SHANGSHU, POST_SHOUFU, post_display,
 )
@@ -99,7 +101,12 @@ def bulk_rank_display(tier, rank):
 
 
 def scholar_waiting_status_display(s):
-    """候铨池内的风味身份：一甲例授翰林，二甲观政，三甲候铨。"""
+    """候铨池内的现任身份：以所授初等官职为实（旧档无职者退回风味称谓）。"""
+    post = getattr(s, "junior_post", "")
+    if post:
+        if junior_base(post) in PROV_BASES and getattr(s, "junior_province", ""):
+            return f"{s.junior_province}{post}"
+        return post
     if s.tier == 1:
         return "翰林院修撰" if s.rank == 1 else "翰林院编修"
     if s.tier == 2:
@@ -202,6 +209,10 @@ class ExamMixin:
         for s in grads:
             self.scholars.append(s)
 
+        # 及第即授职（明制）：一甲例入翰林，二甲才优者选庶吉士，余授郎署州县
+        for s in grads:
+            self.assign_graduation_post(s)
+
         total = TOTAL_MIN + math.floor(random.random() * (TOTAL_MAX - TOTAL_MIN + 1))
         session = {
             "year": self.year,
@@ -220,13 +231,24 @@ class ExamMixin:
         }
         self.exam_sessions.append(session)
 
-        # 纪事：一科一笔，恩科另起缘由
+        # 纪事：一科一笔，恩科另起缘由；附一甲授职与馆选之命
         enke_txt = "新君嗣位，诏开恩科以示庆成。" if is_enke else ""
         self._append_exam_event(
             f"{enke_txt}三月，会试天下贡士，{chief_txt}知贡举，取士{total}人；"
             f"殿试赐{tianya[0].name}进士及第（状元），{tianya[1].name}为榜眼，"
-            f"{tianya[2].name}为探花。"
+            f"{tianya[2].name}为探花。状元授翰林院修撰，榜眼、探花俱授编修。"
         )
+        shuji_count = sum(
+            1 for s in grads if getattr(s, "junior_post", "") == "翰林院庶吉士"
+        )
+        if shuji_count:
+            names = "、".join(
+                s.name for s in grads
+                if getattr(s, "junior_post", "") == "翰林院庶吉士"
+            )
+            self._append_exam_event(
+                f"选新科进士{names}为庶吉士，入翰林院读书，以储台阁之选。"
+            )
         zy = tianya[0]
         if zy.ability >= 9:
             self._append_exam_event(
@@ -297,7 +319,7 @@ class ExamMixin:
     # —— 候铨池维护 ——
 
     def _scholar_pool_maintenance(self):
-        """候铨进士计龄：至天年而卒；逾龄未仕者老于候选。"""
+        """候铨进士计龄：至天年而卒；逾龄未仕者老于候选（按途称翰苑/郎署/州县）。"""
         for s in self.scholars:
             if not s.is_alive or s.status == SCHOLAR_STATUS_APPOINTED:
                 continue
@@ -306,11 +328,13 @@ class ExamMixin:
                 s.is_alive = False
                 s.death_year = self.year
                 s.status = SCHOLAR_STATUS_DEAD
+                self._close_scholar_junior(s, "卒")
             elif (
                 s.status == SCHOLAR_STATUS_WAITING
                 and s.age > SCHOLAR_AGED_OUT_AGE
             ):
                 s.status = SCHOLAR_STATUS_AGED_OUT
+                self._close_scholar_junior(s, "老于候选")
 
     # —— 释褐通道 ——
 
@@ -357,8 +381,8 @@ class ExamMixin:
         return exam_y, origin
 
     def _appoint_scholar_to_local(self, post, province, seat):
-        """进士释褐外放：知府缺以候铨进士（观政有年、二甲以上）授之。
-        一甲例入翰林不外放郡县。成功返回 True。
+        """进士释褐外放：知府缺以历任初等官职（观政有年、考满资深）的
+        候铨进士授之。一甲例入翰林不外放郡县。成功返回 True。
         """
         min_career = self._min_career_before_local_post(post)
         min_ab = self._min_ability_for_local_post(post)
@@ -366,8 +390,8 @@ class ExamMixin:
             min_ab += 1
         candidates = []
         for s in self.get_waiting_scholars():
-            if post == POST_ZHIFU and s.tier > 2:
-                continue  # 知府须一甲二甲
+            if post == POST_ZHIFU and s.tier == 1:
+                continue  # 一甲例入翰林，不外放郡县
             s_age = self.year - s.birth_year
             if s_age > SCHOLAR_LOCAL_MAX_AGE:
                 continue
@@ -398,17 +422,24 @@ class ExamMixin:
         o.post_since_year = self.year
         o.exam_origin = self.scholar_exam_origin(s)
         o.exam_year = s.exam_year
+        o.origin = s.origin
         o.person_ids = set(s.person_ids) | {o.id}
+        # 初等官职履历随人转入（现任以「升迁」闭合）
+        self.carry_junior_terms(s, o)
         self._scholar_death_guard(o, o.age)
         self.local_officials.append(o)
         self.local_posts[(province, post, seat)] = o.id
         self._open_local_term(o, province, post, seat)
-        # 登科录销名：状元榜眼探花释褐记一笔
+        # 登科录销名：由初等官职考满擢任（无初职者退回「释褐」旧辞）
         s.status = SCHOLAR_STATUS_APPOINTED
-        s.appoint_note = f"释褐授{province}{post_with_seat(post, seat)}"
+        jun = self.scholar_junior_display(s)
+        s.appoint_note = (
+            f"由{jun}任满，擢{province}{post_with_seat(post, seat)}"
+            if jun else f"释褐授{province}{post_with_seat(post, seat)}"
+        )
         if s.rank <= 3:
             self._append_exam_event(
-                f"以{self.scholar_exam_origin(s)}{s.name}释褐，授{province}{post_with_seat(post, seat)}。"
+                f"以{self.scholar_exam_origin(s)}{s.name}{s.appoint_note}。"
             )
         return True
 
@@ -447,14 +478,21 @@ class ExamMixin:
         m.post_since_year = self.year
         m.exam_origin = self.scholar_exam_origin(s)
         m.exam_year = s.exam_year
+        m.origin = s.origin
         m.person_ids = set(s.person_ids) | {m.id}
         self._apply_post_ability_floor(m, post)
+        # 初等官职履历随人转入（现任以「升迁」闭合）
+        self.carry_junior_terms(s, m)
         self._scholar_death_guard(m, m.age)
         self.ministers.append(m)
         self.court_posts[post] = m.id
         self._open_post_term(m, post)
         s.status = SCHOLAR_STATUS_APPOINTED
-        s.appoint_note = f"擢授{post_display(post)}"
+        jun = self.scholar_junior_display(s)
+        s.appoint_note = (
+            f"由{jun}任满，擢{post_display(post)}"
+            if jun else f"擢授{post_display(post)}"
+        )
         if s.rank <= 3 or s.ability >= 8:
             self._append_exam_event(
                 f"以{self.scholar_exam_origin(s)}{s.name}为{post_display(post)}，"
@@ -465,11 +503,13 @@ class ExamMixin:
     # —— 年度演化 ——
 
     def gamemin_exam(self):
-        """每年：到科开科（恩科可提前）→ 恩科预定/科场案 → 候铨池老化。"""
+        """每年：到科开科（恩科可提前）→ 恩科预定/科场案 → 候铨池老化 →
+        初等官职考满升转。"""
         if getattr(self, "ongame", True):
             self._exam_schedule_check()
             self._exam_special_events()
         self._scholar_pool_maintenance()
+        self.scholar_junior_advancement()
 
     def _exam_schedule_check(self):
         """到科之年开科；开科后顺延三年。恩科之年显式标记

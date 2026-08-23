@@ -360,6 +360,8 @@ class LocalGovMixin:
         o.exam_origin = exam_origin
         # 科第渊源：得科第者 entry_year 已对齐科年（同年网络之据，见 party.py）
         o.exam_year = entry_year if exam_origin else None
+        # 籍贯：招募者无从考据，随机行省（释褐者随登科录带入）
+        o.origin = random.choice(REGIONS)
         self._apply_local_post_floor(o, post)
         post_since = self.year - tenure
         min_before = self._min_career_before_local_post(post)
@@ -369,6 +371,20 @@ class LocalGovMixin:
         if post_since > self.year:
             post_since = self.year
         o.post_since_year = post_since
+        # 回溯初等官职履历：守臣多起家州县（知县→知州→……），
+        # 藩臬督抚间有自郎署/科道转任者
+        if post in (POST_ZONGDU, POST_XUNFU):
+            track = random.choice(("local", "bu", "kedao"))
+            mid_bases = ("布政使", "侍郎", "按察使")
+        elif post in (POST_BUZHENGSHI, POST_ANCHASHI):
+            track = "local"
+            mid_bases = ("知府", "按察司副使")
+        else:
+            track = random.choice(("local", "local", "bu"))
+            mid_bases = ("按察司副使", "郎中")
+        self.backfill_junior_career(
+            o, entry_year, post_since, track=track, mid_bases=mid_bases,
+        )
         o.age = age
         # 终年须晚于「现职起算之年」时的年龄，避免开局回溯后立刻卒于任
         age_at_post = post_since - birth_year
@@ -437,12 +453,17 @@ class LocalGovMixin:
         o.death_year = m.death_year
         o.post_since_year = self.year
         o.from_minister_id = m.id
+        o.ambition = getattr(m, "ambition", 5)
+        o.integrity = getattr(m, "integrity", 5)
         o.exam_origin = getattr(m, "exam_origin", "")
         o.exam_year = getattr(m, "exam_year", None)
+        o.origin = getattr(m, "origin", "")
         # 党籍随人转移（朋党跨朝堂/地方不因贬谪而脱党）
         o.party_id = getattr(m, "party_id", None)
         # 身份账：继承原朝臣历次 id（含其升迁来源），保证跨系统任意反查
         o.person_ids = set(getattr(m, "person_ids", {m.id})) | {o.id}
+        # 初等官职履历随人转移（升迁/贬谪不丢履历）
+        o.junior_terms = list(getattr(m, "junior_terms", None) or [])
         return o
 
     def _fill_vacancy_with_minister(self, post, region, seat):
@@ -747,6 +768,8 @@ class LocalGovMixin:
     def _local_gov_events(self):
         """地方民情：贪墨、善政、民变（皆扣/益国运，入纪事）。
 
+        贪墨系于清望（integrity≤3 者手滑），善政须才望兼备
+        （能力≥7 且清望≥5——能吏而贪者不立德政碑）。
         两京一十三省府至百余，若一府一概率则纪事泛滥，故守臣
         （府尹/知府）之事发概率远低于藩臬（见 LOCAL_EVENT_CHANCE）；
         民变仍系巡抚之责。
@@ -758,28 +781,45 @@ class LocalGovMixin:
                 continue
             tenure = self.year - o.post_since_year
             chance = LOCAL_EVENT_CHANCE.get(post, 0.04)
-            if o.ability <= 3 and random.random() < chance:
+            integrity = getattr(o, "integrity", 5)
+            if integrity <= 3 and random.random() < chance:
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
                 o.merit -= 2
                 if post in (POST_ZHIFU, POST_FUYIN):
-                    self._append_local_event(
-                        f"御史巡按{region}，发{post_with_seat(post, seat)}{o.name}贪墨案，诏逮下狱。"
+                    self.record_person_event(
+                        f"御史巡按{region}，发{post_with_seat(post, seat)}{o.name}贪墨案，"
+                        f"诏逮下狱。",
+                        subject=o.name,
+                        subject_role=post_with_seat(post, seat),
                     )
                 else:
-                    self._append_local_event(
-                        f"御史按{region}，发守臣{o.name}贪墨案，诏逮下狱。"
+                    self.record_person_event(
+                        f"御史按{region}，发守臣{o.name}贪墨案，诏逮下狱。",
+                        subject=o.name,
+                        subject_role=f"{region}{post}",
                     )
-            elif o.ability >= 7 and tenure >= 3 and random.random() < chance:
+            elif o.ability >= 7 and integrity >= 4 and tenure >= 3 and random.random() < chance * 1.25:
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 1.5)
                 o.merit += 2
                 if post in (POST_ZHIFU, POST_FUYIN):
-                    self._append_local_event(
-                        f"{seat}境内大治，百姓为{o.post}{o.name}立德政碑。"
+                    self.record_person_event(
+                        f"{seat}境内大治，百姓为{o.post}{o.name}立德政碑。",
+                        subject=o.name,
+                        subject_role=post_with_seat(post, seat),
                     )
                 else:
-                    self._append_local_event(
-                        f"{region}境内大治，百姓为{o.post}{o.name}立德政碑。"
+                    self.record_person_event(
+                        f"{region}境内大治，百姓为{o.post}{o.name}立德政碑。",
+                        subject=o.name,
+                        subject_role=f"{region}{post}",
                     )
+            elif (post == POST_XUNFU and self.dynasty_hp < 30
+                    and o.ability <= 4 and random.random() < 0.05):
+                self.dynasty_hp = max(1.0, self.dynasty_hp - 2)
+                o.merit -= 1
+                self._append_local_event(
+                    f"{region}民变，乱民焚州破县，巡抚{o.name}调度无方。"
+                )
             elif (post == POST_XUNFU and self.dynasty_hp < 30
                     and o.ability <= 4 and random.random() < 0.05):
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 2)
@@ -791,15 +831,21 @@ class LocalGovMixin:
     # —— 身后谥号 ——
 
     def _grant_local_official_shihao(self, o):
-        """身后追谥（复用朝臣谥号池，独立查重）。"""
+        """身后追谥（复用朝臣谥号池，独立查重）。
+
+        清望与才具并衡：极品之谥（文正等）须才著而名节无亏。
+        """
         if o.shihao:
             return
-        if o.ability >= 7 and random.random() < 0.35:
+        integrity = getattr(o, "integrity", 5)
+        if o.ability >= 7 and integrity >= 6 and random.random() < 0.35:
             pool = MINISTER_SHIHAO_TOP
-        elif o.ability >= 5:
+        elif o.ability >= 5 and integrity > 3:
             pool = MINISTER_SHIHAO_COMMON
-        else:
+        elif integrity <= 3:
             pool = MINISTER_SHIHAO_MODEST
+        else:
+            pool = MINISTER_SHIHAO_COMMON if o.ability >= 5 else MINISTER_SHIHAO_MODEST
         used = self.used_local_shihao
         candidates = [s for s in pool if s not in used]
         if not candidates:

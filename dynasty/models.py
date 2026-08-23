@@ -37,6 +37,10 @@ def roll_minister_death_age():
     return 50 + math.floor(random.random() * 35)
 
 
+# 女系封号等第（Person.female_rank）：帝女公主、亲王女郡主、郡王女县主
+FEMALE_RANK_LABEL = {1: "公主", 2: "郡主", 3: "县主"}
+
+
 class Person:
     def __init__(self, pid, name, gender, birth_year, father_id, mother_id, generation):
         self.id = pid
@@ -52,6 +56,19 @@ class Person:
         # 爵等（明制宗藩八等）：0=帝室/无爵
         # 1亲王 2郡王 3镇国将军 4辅国将军 5奉国将军 6镇国中尉 7辅国中尉 8奉国中尉
         self.title_rank = 0
+        # 女系封号等第（仅女性用）：1公主（帝女）2郡主（亲王女）3县主（郡王女）；
+        # 0=宗女无封。与男系 title_rank 互不混用（岁禄见 finance.py 女封表）
+        self.female_rank = 0
+        # 女系婚配：驸马姓名 / 和亲可汗名号（空=未字）；男系不用
+        self.married = ""
+        # 嫡出（皇后所生）：帝系承统以嫡长为先（见 succession.py）
+        self.is_diborn = False
+        # 生母之名（帝系子女记后妃之名；余为空——男系宗室王妃不模拟）
+        self.mother_name = ""
+        # 封国所在政区（亲王/郡王就国之省；与地方官系统互文，见 titles.py）
+        self.fief_region = ""
+        # 愚王不法累计（宗室政治，见 family.py _clan_politics）
+        self.reckless_count = 0
         self.is_heir = False # Whether this person is the designated heir of their father's rank
         self.has_title = False # Whether they actively hold the rank (true if father is dead or they are independent)
         self.shihao = ""
@@ -88,11 +105,19 @@ class Minister:
         self.shihao = ""                    # 谥号（身后追谥，如「文正」；在世为空）
         self.quanchen = False               # 本任内已记过「权臣」纪事（防重复刷屏）
         self.merit = 0                      # 政绩（正=善政，负=劣政；影响升迁与谥号）
+        self.ambition = roll_ability()      # 野心（1–9：权臣之资，见 court.py）
+        self.integrity = roll_ability()     # 清望（1–9：名节之谓，见 local_gov.py 谥号）
+        self.origin = ""                    # 籍贯（行省名；进士释褐随人带入）
         self.disgraced = False              # 曾以罪去职（罢/削职/赐死等；身后多不获谥）
         self.recall_ready_year = 0          # 丁忧/病免/终养者可起复之年（0=不可起复）
-        self.jiaxian = ""                   # 三公三孤加衔（太师/太傅/…少保；虚衔）
+        # 加衔（虚衔）：公孤例兼宫衔，如「少师兼太子太师」（见 career.py 结衔）
+        self.jiaxian = ""
         self.zengguan = ""                  # 卒后赠官（三公三孤）
         self.dianGe = ""                    # 殿阁名号（阁臣：中极殿/建极殿…大学士）
+        self.tejin = False                  # 特进殊恩（散阶越至特进光禄大夫）
+        self.benguan = ""                   # 阁臣本官（入阁前所任尚书；空则礼部尚书）
+        # 初等官职履历（及第观政/郎署/州县诸任，见 career.py；空=凭空招募未回溯）
+        self.junior_terms = []
         # 跨系统流动标记
         self.available_local = False        # 罢黜/外放后可补地方职（贬谪通道）
         self.from_local_official_id = None  # 由地方官升入朝堂的来源 ID
@@ -127,9 +152,14 @@ class LocalOfficial:
         self.retired = False                # 去职（致仕/罢/调离等）
         self.shihao = ""                    # 谥号（身后追谥，如「文正」；在世为空）
         self.merit = 0                      # 政绩（正=善政，负=劣政；影响升迁/罢黜）
+        self.ambition = roll_ability()      # 野心（1–9：党争趋附之资，见 party.py）
+        self.integrity = roll_ability()     # 清望（1–9：贪墨之防，见 local_gov.py）
+        self.origin = ""                    # 籍贯（行省名；进士释褐随人带入）
         # 候擢京朝：考绩卓异而征诣阙下者离任候缺，待朝堂虚位擢用
         self.awaiting_court = False
         self.awaiting_since_year = 0        # 入候擢池之年
+        # 初等官职履历（及第观政/郎署/州县诸任，见 career.py；空=凭空招募未回溯）
+        self.junior_terms = []
         # 跨系统流动标记
         self.from_minister_id = None        # 由朝臣贬谪出守的来源 ID
         self.promoted_to_court_id = None    # 升入朝堂后对应的 Minister ID
@@ -190,7 +220,9 @@ class Scholar:
 
     id 与文武官员共用 next_official_id 计数器；
     person_ids 身份账与 Minister/LocalOfficial 跨系统反查同构。
-    一甲例授翰林（状元修撰、榜眼探花编修），二甲观政，三甲候铨。
+    一甲及第即授翰林（状元修撰、榜眼探花编修）；二甲才优者选庶吉士，
+    余授主事/中书/知县等，三甲多授知县推官——逐年考满循资升转
+    （junior_post / junior_terms，见 career.py），至资地后释褐擢用。
     """
 
     def __init__(self, sid, name, birth_year, exam_year, tier, rank, origin):
@@ -207,7 +239,12 @@ class Scholar:
         self.age = exam_year - birth_year
         self.is_alive = True
         self.status = SCHOLAR_STATUS_WAITING
-        self.appoint_note = ""                # 释褐去向（如「释褐授浙江知县」）
+        self.appoint_note = ""                # 释褐去向（如「由知县擢浙江知府」）
+        # 现任初等官职（及第即授；如「翰林院修撰」「吏部主事」「知县」）
+        self.junior_post = ""
+        self.junior_province = ""             # 外任初等官职所在政区（知县/佥事等）
+        self.junior_since_year = 0            # 现任初等官职起任之年
+        self.junior_terms = []                # 初等官职历任账（履历展示用）
         # 身份账：释褐转任后新对象继承此账并追加新 id
         self.person_ids = {self.id}
 

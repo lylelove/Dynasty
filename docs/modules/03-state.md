@@ -109,3 +109,14 @@
 | `minor_accession` / `education_done` / `reclusion_years` / `emperor_reclusive` | 帝德（幼帝教育/怠政堕落） | [10-emperor.md](./10-emperor.md) |
 | `last_jingcha_year` | 京察六年一典之账 | [19-party.md](./19-party.md) |
 | `dynasty_fall_reason` | 亡国缘由（天命/绝嗣/民变/边衅） | [11-dynasty-logic.md](./11-dynasty-logic.md) |
+
+## V1.60 增补：状态权威表
+
+全部可变状态收进 `state.STATE_FIELD_DEFAULTS`（字段名 → 默认值工厂）：
+
+- 开局 `init_game_state()`、亡国重开 `gamemin_dynasty_new()`、读档缺省迁移
+  （`persistence.apply_save_payload` 先 init 再覆写）三处共用一张表，
+  「三处同步」的人工清单不复存在——新增状态字段只须登记一行。
+- 新增字段：`clan_regent_pid` / `clan_regent_emperor_id`（宗室辅政）、
+  `steppe_heqin_khan` / `steppe_heqin_year` / `heqin_last_year`（和亲）、
+  `_clan_stipend_ratio`（宗禄占岁入之比）。

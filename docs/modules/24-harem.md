@@ -56,3 +56,9 @@ UI：`app.py` 今上 Tab 后妃行 · 帝德另见 [10-emperor.md](./10-emperor.
 
 后妃实体化（入 `people` 女系）、皇子生母（子以母贵——储位争夺）、
 公主和亲（联 foreign 系统）、外戚入朝占席（废帝立新之局）。
+
+## V1.60 增补
+
+帝系子女的生母归属在 family 落库（`_pick_child_mother`：皇后所出为嫡），
+本模块的 `empress_name` / `consort_names` 即其取材来源——后妃由此与宗室世系接榫
+（嫡庶承统见 [08-succession.md](./08-succession.md)）。

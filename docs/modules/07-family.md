@@ -84,3 +84,17 @@
 - `rank_chance`（各爵生育率）
 
 提高生育或阈值 → 宗室膨胀快、绝嗣少、性能与 UI 更重。
+
+## V1.60 增补
+
+- 男女皆育（`DAUGHTER_BIRTH_RATIO≈0.45`；女儿满 `MAX_LIVING_DAUGHTERS` 则求嗣生男）。
+  帝系子女经 `_pick_child_mother` 记生母（皇后所出为嫡 `is_diborn`）。
+- 公主下嫁（`_princess_marriage_yearly`）：及笄未字之公主/郡主/县主择驸马都尉/仪宾。
+  和亲之选见 `find_marriageable_princess`（[23-foreign.md](./23-foreign.md)）。
+- 宗禄软约束：生育闸门另看 `_clan_stipend_ratio`（finance 逐年结算）——
+  占比 ≥0.25 生育减半、≥0.40 仅帝与亲郡王可育，与软/硬人口上限互为表里。
+- 宗室政治（`_clan_politics`）：主暗则召贤王（能力 ≥7 的亲王）入朝辅政
+  （国运 +0.2/年、吏治 +0.3/年，帝明则还国）；庸王（能力 ≤2）遇暗主骄纵不法
+  （国运 −0.5、吏治 −0.3），累三罚废为庶人、国除。
+- 调参新增：`STIPEND_RATIO_DAMPEN` / `STIPEND_RATIO_ROYALS_ONLY` /
+  `DAUGHTER_BIRTH_RATIO` / `PRINCESS_MARRIAGE_*` / `CLAN_REGENT_*`。

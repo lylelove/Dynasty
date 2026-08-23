@@ -8,6 +8,30 @@ from dynasty import nianhao as nh
 class EventsMixin:
     """年度随机事件抽取、国祚/天寿影响与改元。"""
 
+    def record_person_event(self, text, subject, subject_role="", notable=True, dims=None):
+        """绑定具体人物的纪事入口（各系统共用）。
+
+        与匿名国家事件相区别：subject 为当事人物姓名（ Princess/首辅/渠帅/
+        藩王……），subject_role 为其身份（如「兖州府知府」「秦王」）。
+        天下纪事表只显示 time/emperor/event 三列，subject 字段供史馆检索
+        与国史提示词取材（翻阅「谁在台上」有据可查）。
+        """
+        entry = {
+            "time": self.d_time or (
+                self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
+            ),
+            "emperor": self.emperor_zunhao or self.emperor or "",
+            "emperor_id": self.emperor_id,
+            "event": text,
+            "subject": subject,
+            "subject_role": subject_role,
+        }
+        for dim, delta in (dims or {}).items():
+            self.bump_dim(dim, delta)
+        if notable:
+            self.event_happened.append(entry)
+        return entry
+
     def event_happen(self):
         self.event_id_chose()
 

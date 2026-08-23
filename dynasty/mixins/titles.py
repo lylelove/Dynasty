@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
-"""爵位/封号抽取、在世称号格式化、宗室谥号与封爵继承（明制宗藩）。"""
+"""爵位/封号抽取、在世称号格式化、宗室谥号与封爵继承（明制宗藩）。
+
+女系另立封号等第（female_rank）：帝女公主、亲王女郡主、郡王女县主，
+将军中尉之女为宗女无封。亲王/郡王封国挂靠政区（fief_region），
+与地方官系统互文。
+"""
 import random
+
+from dynasty.models import FEMALE_RANK_LABEL
 
 
 class TitlesMixin:
@@ -86,6 +93,12 @@ class TitlesMixin:
         return ""
 
     def format_alive_title(self, person):
+        if person.gender == "F":
+            # 女封：长乐公主 / 永宁郡主 /（宗女无封不称）
+            label = FEMALE_RANK_LABEL.get(person.female_rank, "")
+            if not label:
+                return ""
+            return f"{person.title_name}{label}" if person.title_name else label
         if person.id == self.current_emperor_pid:
             return "皇帝"
         if person.title == "太子":
@@ -217,21 +230,58 @@ class TitlesMixin:
             return f"{chosen_shihao}{suffix}"
         return ""
 
+    def draw_female_title_name(self):
+        """抽女封封号：避在世同名之封（公主郡主县主共用美名池）。"""
+        pool = getattr(self, "female_title_name_pool", None) or ["长乐"]
+        living_names = {
+            p.title_name for p in self.people
+            if p.gender == "F" and p.is_alive and p.title_name
+        }
+        fresh = [n for n in pool if n not in living_names]
+        return random.choice(fresh or pool)
+
+    def _assign_fief_region(self, title_name):
+        """封国挂省：单字封号按词库取义（秦→陕西之类），余随机落两京十三省。"""
+        hint = getattr(self, "fief_region_hint", None) or {}
+        if title_name in hint:
+            return hint[title_name]
+        from dynasty.mixins.local_gov import PROVINCES
+        return random.choice(PROVINCES)
+
     def _grant_initial_titles(self):
         """成年授爵（明制年十岁受封，游戏取 10 岁）。
 
-        - 亲王/郡王：非世子者抽封号开府；世子不另封，待承袭
+        - 亲王/郡王：非世子者抽封号开府（封国挂省），世子不另封待承袭
         - 将军中尉：无封号，直接授职
+        - 女封：帝女公主、亲王女郡主、郡王女县主（封号取美名池），余宗女无封
         """
         for p in self.people:
-            if (
-                not p.is_alive
-                or p.gender != "M"
-                or p.age < 10
-                or p.has_title
-                or p.id == self.current_emperor_pid
-                or not (1 <= p.title_rank <= self.RANK_MAX)
-            ):
+            if not p.is_alive or p.age < 10:
+                continue
+
+            if p.gender == "F":
+                if p.female_rank and p.title_name:
+                    continue     # 已授女封
+                # 女封等第按父爵定（帝女公主已于出生时预定，此处补余）
+                if p.female_rank == 0:
+                    father = self.get_person_by_id(p.father_id)
+                    if father is None:
+                        continue
+                    if father.id == self.current_emperor_pid:
+                        p.female_rank = 1
+                    elif father.title_rank == 1:
+                        p.female_rank = 2
+                    elif father.title_rank == 2:
+                        p.female_rank = 3
+                    else:
+                        continue     # 宗女无封
+                if p.female_rank and not p.title_name:
+                    p.title_name = self.draw_female_title_name()
+                continue
+
+            if p.has_title or p.id == self.current_emperor_pid:
+                continue
+            if not (1 <= p.title_rank <= self.RANK_MAX):
                 continue
 
             if p.title_rank in self.FIEF_RANKS:
@@ -242,6 +292,8 @@ class TitlesMixin:
                     p.title_name = self.draw_title_name(p.title_rank)
                 if p.title_name:
                     p.has_title = True
+                    if not getattr(p, "fief_region", ""):
+                        p.fief_region = self._assign_fief_region(p.title_name)
             else:
                 # 将军中尉：即授职名
                 p.has_title = True
@@ -279,13 +331,14 @@ class TitlesMixin:
             deceased.has_title = False
 
     def _transfer_fief(self, deceased, heir):
-        """将王府封号移交承袭人；承袭人原有王府封号退还池。"""
+        """将王府封号移交承袭人；承袭人原有王府封号退还池。封国所在省随封不移。"""
         if heir.has_title and heir.title_name and heir.title_name != deceased.title_name:
             self.available_title_pools.setdefault(
                 heir.title_rank, []
             ).append(heir.title_name)
         heir.title_name = deceased.title_name
         heir.title_rank = deceased.title_rank
+        heir.fief_region = getattr(deceased, "fief_region", "") or heir.fief_region
         heir.has_title = True
         heir.is_heir = False  # 已袭爵为国主，不再是世子
         deceased.has_title = False

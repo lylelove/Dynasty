@@ -6,7 +6,11 @@ class SuccessionMixin:
     """嫡长继承、代位、储君、兄终弟及与皇位继承人查找。"""
 
     def get_sons_by_birth(self, person, alive_only=True):
-        """嫡长序：按出生年、再按 id（同年出生先生成者为长）。"""
+        """嫡长序：嫡出（皇后所生，is_diborn）先于庶出，再按出生年、id。
+
+        帝系子女生母由 family._pick_child_mother 落库；无嫡出时即为
+        原长幼序（非帝宗室不记嫡庶，概从长幼）。同年出生先生成者为长。
+        """
         sons = []
         for child_id in person.children:
             child = self.get_person_by_id(child_id)
@@ -14,7 +18,11 @@ class SuccessionMixin:
                 if alive_only and not child.is_alive:
                     continue
                 sons.append(child)
-        sons.sort(key=lambda c: (c.birth_year, c.id))
+        sons.sort(key=lambda c: (
+            0 if getattr(c, "is_diborn", False) else 1,
+            c.birth_year,
+            c.id,
+        ))
         return sons
 
     def get_eldest_living_son(self, person):

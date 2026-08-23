@@ -49,3 +49,17 @@
 
 自动存档（每 N 年滚存三档）、存档缩略信息（朝代/年代/四维）入文件名或
 选择器、导出/导入分享、回放（逐年快照流）。
+
+## V1.60 增补
+
+- `SAVE_VERSION=2`：拒绝晚于本程序之档；**旧版（v1）存档可读**——缺状态字段由
+  `state.STATE_FIELD_DEFAULTS` 补默认、缺对象字段由 `_OBJ_FIELD_DEFAULTS` 补默认
+  （不重掷骰值），读入即完成迁移。
+- 冒烟测试新增硬校验：存→读→再存两份载荷逐字段一致（引用保序、骰值不重掷）。
+
+## V1.70 增补（仕途履历与结衔）
+
+- `_OBJ_FIELD_DEFAULTS` 新增缺省：`Scholar.junior_post/junior_province/
+  junior_since_year/junior_terms`、`Minister.junior_terms/tejin/benguan/origin`、
+  `LocalOfficial.junior_terms/origin`（见 [26-career.md](./26-career.md)）。
+  旧档进士无初职者，候铨身份列退回风味称谓，游戏不中断。

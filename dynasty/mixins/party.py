@@ -270,7 +270,14 @@ class PartyMixin:
                 chance += 0.02
             if self.year > 40:
                 chance += 0.02     # 科第渐盛，门户之见浸深
-            if random.random() >= chance:
+            # 野心热中者易于趋附；清望极高者孤介自守，耻于攀援
+            ambition = getattr(o, "ambition", 5)
+            integrity = getattr(o, "integrity", 5)
+            if ambition >= 7:
+                chance += 0.02
+            if integrity >= 8:
+                chance -= 0.03
+            if random.random() >= max(0.0, chance):
                 continue
             # 同年网络与座主门生：科第渊源先于声势（见 _party_same_year_bias）；
             # 唯人杰（≥8）三停之数不甘俯仰随人

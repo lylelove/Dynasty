@@ -66,3 +66,12 @@
 - 将军中尉身故无承袭动作（其子出生时即已定爵）。
 
 子嗣爵位与生育见 `family.py`：`child_rank_for`。
+
+## V1.60 增补
+
+- 女封授封（`_grant_initial_titles` 女性分支）：帝女公主、亲王女郡主、郡王女县主
+  （`female_rank`），封号取 `resources.female_title_name_pool`（避在世同名者）；
+  将军中尉之女为宗女无封。称号格式见 `format_alive_title`（如「长乐公主」）。
+- 封国挂省：亲王/郡王开府时经 `_assign_fief_region` 落定 `fief_region`
+  （单字封号按 `resources.fief_region_hint` 取义，如秦→陕西；余随机落两京十三省），
+  承袭随封不移；宗藩 Tab 封国名后缀（之国之省）。

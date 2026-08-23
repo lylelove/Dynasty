@@ -27,6 +27,7 @@ Dynasty/
 │       ├── local_gov.py    # 地方官（两京一十三省）自动演化
 │       ├── military.py     # 武官（都督府/九边总兵/锦衣卫）自动演化
 │       ├── eunuch.py       # 内臣（司礼监/东厂）自动演化
+│       ├── career.py       # 仕途履历与结衔（初等官职/考满升转/全衔）
 │       ├── exam.py         # 科举（取士/恩科/科场案/进士释褐）
 │       ├── party.py        # 朋党（党争/同年网络/京察/阉党）
 │       ├── dimensions.py   # 国势四维（民力/吏治/军备/财赋）
@@ -80,10 +81,10 @@ main.py
 | 5 | `gamemin_dynasty` | dynasty_logic | 国祚结算（含四维牵动）；归零则**多样终局** `_dynasty_collapse` |
 | 6 | `gamemin_family_marriage_birth` | family | 婚配与生育 |
 | 7 | `update_crown_prince` | succession | 嫡长/代位 → 太子与世子 |
-| 8 | `gamemin_family_shihao_titles` | titles | 成年授爵、谥号、封爵继承/过继 |
+| 8 | `gamemin_family_shihao_titles` | titles | 成年授爵（含女封）、谥号、封爵继承/过继；随后 `_clan_politics`（family）宗室政治：贤王辅政/愚王生事 |
 | 9 | `gamemin_party` | party | 朋党演化：立党、招纳（**同年网络**）、倾轧/党狱、**京察**、**阉党**、裁抑、解散 |
 | 10 | `gamemin_court` | court | 朝廷演化：致仕/卒、递补拜相、起复、权臣 |
-| 11 | `gamemin_exam` | exam | 科举演化：到科开科、恩科/科场案、候铨池老化 |
+| 11 | `gamemin_exam` | exam | 科举演化：到科开科（**及第即授初职**）、恩科/科场案、候铨池老化、考满升转 |
 | 12 | `gamemin_local_gov` | local_gov | 地方演化：致仕/卒、考绩、候擢池、知府升巡抚 |
 | 13 | `gamemin_military` | military | 武备演化：边警战事、总兵升都督、降用 |
 | 14 | `gamemin_eunuch` | eunuch | 内臣演化：掌印/秉笔/东厂、权宦之祸 |
@@ -127,6 +128,7 @@ main.py
 | [23-foreign.md](./23-foreign.md) | `mixins/foreign.py` | 外患（草原一统/入寇/倭警/朝贡/边衅终局） |
 | [24-harem.md](./24-harem.md) | `mixins/harem.py` | 后妃外戚（册后/太后摄政/外戚之祸） |
 | [25-persistence.md](./25-persistence.md) | `mixins/persistence.py` | 存档读档（JSON 快照）与自动运行倍速 |
+| [26-career.md](./26-career.md) | `mixins/career.py` | 仕途履历与结衔（初等官职/考满升转/文散阶勋官全衔） |
 
 ## 入口与兼容
 
@@ -148,12 +150,14 @@ main.py
 | 地方官职 / 考绩 / 民情事件 | `mixins/local_gov.py` 顶部常量与 `gamemin_local_gov` |
 | 武官官职 / 边警 / 武臣谥号 | `mixins/military.py` 顶部常量与 `gamemin_military` |
 | 科举节奏 / 取士规模 / 恩科概率 | `mixins/exam.py` 顶部常量与 `gamemin_exam` |
+| 初等官职目录 / 升转链 / 散阶勋官 / 全衔 | `mixins/career.py` 顶部数据表与 `CareerMixin` |
 | 四维漂移与国运牵动系数 | `mixins/dimensions.py` 顶部常量 |
 | 岁入岁出 / 宗禄军饷 / 矿税 | `mixins/finance.py` 顶部常量 |
 | 流寇蜂起与会剿强度 | `mixins/rebellion.py` 顶部常量 |
 | 草原兵势 / 入寇 / 倭警 | `mixins/foreign.py` 顶部常量 |
 | 后妃外戚 / 摄政 / 外戚之祸 | `mixins/harem.py` 顶部常量 |
 | 京察周期 / 阉党门槛 | `mixins/party.py` 顶部常量 |
-| 存档兼容性 | `mixins/persistence.py` → `SAVE_VERSION` |
+| 存档兼容性 | `mixins/persistence.py` → `SAVE_VERSION`（v1 旧档自动补默认值迁移） |
+| 批量模拟（调参回归） | `tools/batch_sim.py` → `--games/--seed/--csv` |
 | 界面布局 / 新 Tab | `app.py` → `setup_main_game_screen` |
 | 主题颜色 | `styles.py` → `apply_stylesheet` |

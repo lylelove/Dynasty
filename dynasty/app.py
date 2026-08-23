@@ -14,6 +14,9 @@ from PySide6.QtGui import QColor
 
 from dynasty.lineage_chart import LineageChartPanel
 from dynasty.fortune_chart import FortuneChartDialog
+from dynasty.mixins.career import (
+    CareerMixin, PIN_DISPLAY, scholar_aged_out_display,
+)
 from dynasty.mixins.court import ALL_POSTS, CourtMixin, post_display
 from dynasty.mixins.dynasty_logic import DynastyLogicMixin
 from dynasty.mixins.emperor import EmperorMixin
@@ -72,6 +75,7 @@ class DynastyApp(
     LocalGovMixin,
     MilitaryMixin,
     EunuchMixin,
+    CareerMixin,
     ExamMixin,
     PartyMixin,
     DimensionsMixin,
@@ -328,6 +332,8 @@ class DynastyApp(
         self.gamemin_family_marriage_birth()
         self.update_crown_prince() # Calls update_heirs internally
         self.gamemin_family_shihao_titles()
+        # 宗室政治：贤王辅政/愚王生事（爵位既定、四维之前）
+        self._clan_politics()
         # 党争先于朝廷演化：党争去职腾出的缺，同年即由递补链填补
         self.gamemin_party()
         self.gamemin_court()
@@ -412,23 +418,34 @@ class DynastyApp(
         if need_family and hasattr(self, "family_table"):
             self.family_table.setUpdatesEnabled(False)
             self.family_table.setRowCount(0)
-            # 在世 + 有爵/谥/帝系；未封已故支系不入表
+            # 在世 + 有爵/谥/帝系；未封已故支系不入表。
+            # 女系宗室（公主/郡主/县主）另列其后（在世或已受封者）
             males = [
                 p for p in self.people
                 if p.gender == "M" and self.is_important_person(p)
             ]
-            males.sort(key=lambda p: (
+            females = [
+                p for p in self.people
+                if p.gender == "F" and (p.is_alive or p.female_rank or p.title_name)
+            ]
+            rows = males + females
+            rows.sort(key=lambda p: (
                 0 if self.get_guobie(p) != "未封" else 1,
                 self.get_guobie(p),
                 p.generation,
                 -p.age,
             ))
-            for row_idx, p in enumerate(males):
+            for row_idx, p in enumerate(rows):
                 self.family_table.insertRow(row_idx)
                 self.family_table.setItem(row_idx, 0, QTableWidgetItem(str(p.id)))
                 self.family_table.setItem(row_idx, 1, QTableWidgetItem(p.name))
                 self.family_table.setItem(row_idx, 2, QTableWidgetItem(str(p.age)))
-                self.family_table.setItem(row_idx, 3, QTableWidgetItem(p.title))
+                title_text = p.title
+                if p.gender == "F" and p.married:
+                    title_text = (title_text + "　" if title_text else "") + \
+                        (f"和亲可汗{p.married}" if p.married == getattr(self, "steppe_heqin_khan", "") and p.married
+                         else f"适{p.married}")
+                self.family_table.setItem(row_idx, 3, QTableWidgetItem(title_text))
                 self.family_table.setItem(row_idx, 4, QTableWidgetItem(self.get_guobie(p)))
                 self.family_table.setItem(row_idx, 5, QTableWidgetItem("存活" if p.is_alive else "已故"))
                 self.family_table.setItem(row_idx, 6, QTableWidgetItem(p.shihao))
@@ -745,10 +762,15 @@ class DynastyApp(
 
         form = QFormLayout()
         form.addRow("姓名:", QLabel(o.name))
+        if getattr(o, "origin", ""):
+            form.addRow("籍贯:", QLabel(o.origin))
         if getattr(o, "exam_origin", ""):
             form.addRow("出身:", QLabel(o.exam_origin))
         form.addRow("职位:", QLabel(local_official_title(o)))
         form.addRow("品级:", QLabel(LOCAL_POST_PINJI.get(o.post, "—")))
+        full_label = QLabel(self.full_official_title(o))
+        full_label.setWordWrap(True)
+        form.addRow("全衔:", full_label)
         age_now = self.year - o.birth_year if o.is_alive else (
             o.death_year - o.birth_year if o.death_year >= 0 else o.age
         )
@@ -781,6 +803,9 @@ class DynastyApp(
             for rec in recs:
                 if rec.get("mid") in ids:
                     career.append((key, rec))
+        # 并入初等官职履历（及第观政/郎署/州县诸任）
+        for rec in getattr(o, "junior_terms", None) or []:
+            career.append(((rec.get("province") or None, rec.get("post"), ""), rec))
         # 并入朝堂履历：按身份账（含历次贬谪/升迁）反查
         hist_all = getattr(self, "post_history", None) or {}
         for post in ALL_POSTS:
@@ -1098,7 +1123,7 @@ class DynastyApp(
         if self.exam_sessions:
             self.exam_table.scrollToBottom()
 
-        # 候铨进士表（在野待铨者；释褐与身后者见各科登科录）
+        # 在仕进士表（及第授职未至大用者；释褐与身后者见各科登科录）
         self.scholar_table.setRowCount(0)
         waiting = self.get_waiting_scholars()
         waiting.sort(key=lambda s: (-s.exam_year, s.rank))
@@ -1173,7 +1198,7 @@ class DynastyApp(
             table.setItem(i, 2, QTableWidgetItem(scholar_tier_display(s.tier)))
             table.setItem(i, 3, QTableWidgetItem(s.origin))
             table.setItem(i, 4, QTableWidgetItem(str(s.ability)))
-            # 去向：候铨身份 / 释褐现任（跨系统反查） / 身后
+            # 去向：现任初职 / 释褐现任（跨系统反查） / 身后
             dest = ""
             if s.status == SCHOLAR_STATUS_APPOINTED:
                 person = self.resolve_official_anywhere(s.id)
@@ -1186,11 +1211,11 @@ class DynastyApp(
                 else:
                     dest = s.appoint_note
             elif s.status == SCHOLAR_STATUS_AGED_OUT:
-                dest = "老于候选"
+                dest = scholar_aged_out_display(s)
             elif s.status == SCHOLAR_STATUS_DEAD:
                 dest = f"卒（终年{s.death_year - s.birth_year}）"
             else:
-                dest = f"{scholar_waiting_status_display(s)}（候铨）"
+                dest = scholar_waiting_status_display(s)
             table.setItem(i, 5, QTableWidgetItem(dest))
 
         def on_grad_clicked(row, column):
@@ -1252,7 +1277,7 @@ class DynastyApp(
 
         dialog = QDialog(self)
         dialog.setWindowTitle(f"进士 · {s.name}")
-        dialog.resize(420, 380)
+        dialog.resize(520, 540)
         layout = QVBoxLayout()
 
         section = QLabel("进士详情")
@@ -1272,15 +1297,63 @@ class DynastyApp(
         life = f"{s.birth_year}—{s.death_year}" if s.death_year >= 0 else f"{s.birth_year}—"
         form.addRow("生卒:", QLabel(life))
         form.addRow("才学:", QLabel(str(s.ability)))
+        # 现任初等官职（及第即授）：官职 + 品级 + 明式全衔
+        junior_disp = self.scholar_junior_display(s)
+        if junior_disp:
+            from dynasty.mixins.career import junior_grade_of
+            grade_txt = PIN_DISPLAY.get(junior_grade_of(s.junior_post), "")
+            form.addRow("现任:", QLabel(
+                f"{junior_disp}（{grade_txt}）" if grade_txt else junior_disp
+            ))
+            if s.is_alive:
+                full_label = QLabel(self.full_official_title(s))
+                full_label.setWordWrap(True)
+                form.addRow("全衔:", full_label)
         status_map = {
-            SCHOLAR_STATUS_WAITING: f"{scholar_waiting_status_display(s)}（待铨选）",
+            SCHOLAR_STATUS_WAITING: f"{scholar_waiting_status_display(s)}（待擢用）",
             SCHOLAR_STATUS_APPOINTED: s.appoint_note or "已释褐授官",
-            SCHOLAR_STATUS_AGED_OUT: "老于候选，以教职终",
-            SCHOLAR_STATUS_DEAD: "未仕而卒",
+            SCHOLAR_STATUS_AGED_OUT: f"{scholar_aged_out_display(s)}，未至大用",
+            SCHOLAR_STATUS_DEAD: "未至大用而卒",
         }
         form.addRow("状态:", QLabel(status_map.get(s.status, s.status)))
         layout.addLayout(form)
-        layout.addStretch(1)
+
+        # 仕途履历：观政/郎署/翰苑/州县诸任（现任在末行）
+        junior_terms = [dict(r) for r in getattr(s, "junior_terms", None) or []]
+        if junior_terms or junior_disp:
+            career_section = QLabel("仕途履历")
+            career_section.setObjectName("section_label")
+            layout.addWidget(career_section)
+            table = QTableWidget()
+            table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            table.setColumnCount(4)
+            table.setHorizontalHeaderLabels(["官职", "就任", "任期", "去向"])
+            table.verticalHeader().setVisible(False)
+            table.verticalHeader().setDefaultSectionSize(28)
+            table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            table.setRowCount(0)
+            from dynasty.mixins.court import EXIT_LABELS, format_term_years
+            for i, rec in enumerate(junior_terms):
+                table.insertRow(i)
+                post_txt = rec.get("post", "")
+                if rec.get("province"):
+                    post_txt = f"{rec['province']}{post_txt}"
+                table.setItem(i, 0, QTableWidgetItem(post_txt))
+                table.setItem(
+                    i, 1,
+                    QTableWidgetItem(self.format_appoint_label(rec.get("start_year"), s.birth_year)),
+                )
+                table.setItem(
+                    i, 2,
+                    QTableWidgetItem(format_term_years(rec["start_year"], rec["end_year"], self.year)),
+                )
+                exit_txt = EXIT_LABELS.get(rec.get("exit") or "", "") or rec.get("exit") or "在任"
+                table.setItem(i, 3, QTableWidgetItem(exit_txt))
+            if junior_terms:
+                table.scrollToBottom()
+            layout.addWidget(table, 1)
+        else:
+            layout.addStretch(1)
 
         close_btn = QPushButton("关闭")
         close_btn.clicked.connect(dialog.accept)
@@ -1703,6 +1776,8 @@ class DynastyApp(
 
         form = QFormLayout()
         form.addRow("姓名:", QLabel(m.name))
+        if getattr(m, "origin", ""):
+            form.addRow("籍贯:", QLabel(m.origin))
         if getattr(m, "exam_origin", ""):
             form.addRow("出身:", QLabel(m.exam_origin))
         age_now = self.year - m.birth_year if m.is_alive else (
@@ -1727,6 +1802,9 @@ class DynastyApp(
                 else f"{m.dianGe}大学士（内阁群辅）"
         form.addRow("现任/末任:", QLabel(post_label))
         form.addRow("品级:", QLabel(POST_PINJI.get(m.post, "—")))
+        full_label = QLabel(self.full_official_title(m))
+        full_label.setWordWrap(True)
+        form.addRow("全衔:", full_label)
         if getattr(m, "jiaxian", ""):
             form.addRow("加衔:", QLabel(m.jiaxian))
         if getattr(m, "zengguan", ""):
@@ -1759,7 +1837,10 @@ class DynastyApp(
         table.setRowCount(0)
         for i, rec in enumerate(career):
             table.insertRow(i)
-            table.setItem(i, 0, QTableWidgetItem(post_display(rec.get("post", ""))))
+            post_txt = post_display(rec.get("post", ""))
+            if rec.get("province"):
+                post_txt = f"{rec['province']}{post_txt}"
+            table.setItem(i, 0, QTableWidgetItem(post_txt))
             table.setItem(i, 1, QTableWidgetItem(str(rec.get("ability", ""))))
             table.setItem(
                 i, 2,
@@ -1986,12 +2067,21 @@ class DynastyApp(
             rank_short = self.get_rank_short(fief["rank"]) if fief["rank"] else "—"
             full_title = self.format_enfeoffed_title(fief["name"], fief["rank"]) if fief["rank"] else fief["name"]
             status = "绝" if fief["extinct"] else "存"
-            items = [fief["name"], rank_short, current_name, status]
+            # 就国之省（封国挂靠政区，见 titles._assign_fief_region）
+            region = ""
+            for h in fief["holders"]:
+                if getattr(h, "fief_region", ""):
+                    region = h.fief_region
+                    break
+            display_name = f"{fief['name']}（{region}）" if region else fief["name"]
+            items = [display_name, rank_short, current_name, status]
             for col, text in enumerate(items):
                 item = QTableWidgetItem(text)
                 if col == 0:
                     item.setData(Qt.UserRole, fief["name"])
                     tip = full_title or fief["name"]
+                    if region:
+                        tip += f"　之国于{region}"
                     if current:
                         tip += f"　国主 {current.name}"
                     tip += f"　在世 {fief['alive_count']}/{fief['total_count']}"
@@ -2861,7 +2951,7 @@ class DynastyApp(
         tab9_layout.addWidget(self.exam_table, 3)
 
         tab9_layout.addLayout(
-            self.make_section("候铨进士", "在野待铨之新科进士；点姓名看详情")
+            self.make_section("在仕进士", "及第授职之新科进士（翰苑/郎署/州县），候朝堂郡府之擢；点姓名看详情")
         )
         self.scholar_table = QTableWidget()
         self.scholar_table.setEditTriggers(QAbstractItemView.NoEditTriggers)

@@ -63,14 +63,17 @@ for post in [POST_CIFU] + QUNFU_POSTS:
 for post in JIUQING_EXTRA_POSTS + QINGYI_POOL:
     m = window.get_post_holder(post)
     assert m.ability >= 3, f"{post} ability {m.ability} < 3"
-# 阁臣皆有殿阁名号；三公三孤加衔只在受衔者身上出现
+# 阁臣皆有殿阁名号；三公三孤加衔只在受衔者身上出现（公孤例兼宫衔）
 for post in [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS:
     m = window.get_post_holder(post)
     assert getattr(m, "dianGe", ""), f"{post} holder should carry a 殿阁 name"
 KNOWN_JIAXIAN = {"太师", "太傅", "太保", "少师", "少傅", "少保"}
+import re
+JIAXIAN_RE = re.compile(r"^[太少][师傅保]兼太子太[师傅保]$")
 for m in window.ministers:
     if getattr(m, "jiaxian", ""):
-        assert m.jiaxian in KNOWN_JIAXIAN, f"unknown jiaxian {m.jiaxian}"
+        assert m.jiaxian in KNOWN_JIAXIAN or JIAXIAN_RE.match(m.jiaxian), \
+            f"unknown jiaxian {m.jiaxian}"
     if m.is_alive:
         assert not getattr(m, "zengguan", ""), "living ministers should have no 赠官"
     if getattr(m, "zengguan", ""):
@@ -407,7 +410,7 @@ from dynasty.models import (
 )
 from dynasty.mixins.exam import (
     EXAM_INTERVAL, EXAM_FIRST_YEAR, SCHOLAR_AGED_OUT_AGE,
-    exam_ganzhi_label, scholar_rank_display,
+    exam_ganzhi_label, scholar_rank_display, scholar_waiting_status_display,
 )
 assert window.exam_sessions, "exam sessions should be recorded"
 assert window.scholars, "scholars should be recorded"
@@ -478,6 +481,92 @@ assert "【八、科举" in prompt, "history prompt should include 科举 sectio
 assert any(sess["zhuangyuan"] in prompt for sess in window.exam_sessions[-4:]), \
     "科举 section should list recent 状元 names"
 
+# —— 初等官职与履历（career.py）：及第即授职、考满升转、释褐携带履历 ——
+from dynasty.mixins.career import (
+    JUNIOR_GRADE, JUNIOR_NEXT, junior_base, scholar_aged_out_display,
+)
+# 全衔朝代前缀随国号（唐→大唐）
+_dyn_prefix = window.dynasty if window.dynasty.startswith("大") else "大" + window.dynasty
+# 及第即授职：候铨池中人人有现任初等官职；一甲必入翰林（状元修撰/榜眼探花编修）
+for s in window.scholars:
+    if s.status == SCHOLAR_STATUS_WAITING:
+        assert s.junior_post, f"候铨进士 {s.name} 未授初等官职"
+        assert junior_base(s.junior_post) in JUNIOR_GRADE, \
+            f"{s.name} 初职不在目录: {s.junior_post}"
+    if s.junior_terms:
+        # 初任之年 = 及第之年（及第即授，不候铨空等）
+        assert s.junior_terms[0]["start_year"] == s.exam_year, \
+            f"{s.name} 及第之年未即授职"
+        if s.tier == 1:
+            expect = "翰林院修撰" if s.rank == 1 else "翰林院编修"
+            assert s.junior_terms[0]["post"] == expect, \
+                f"{s.name} 一甲初职应为{expect}: {s.junior_terms[0]['post']}"
+        # 任期账完整：起止有序、官职非空
+        for rec in s.junior_terms:
+            assert rec["post"], f"{s.name} 履历含空官职"
+            assert rec["end_year"] is None or rec["end_year"] >= rec["start_year"], \
+                f"{s.name} 任期倒置: {rec}"
+        # 至多一条未闭合（不重复开账）
+        open_recs = [r for r in s.junior_terms if r["end_year"] is None]
+        assert len(open_recs) <= 1, f"{s.name} 初等官职任期多重开账"
+        if s.status == SCHOLAR_STATUS_APPOINTED:
+            assert not open_recs, f"{s.name} 释褐后初等职任期未闭合"
+        if s.status == SCHOLAR_STATUS_WAITING and s.junior_post:
+            assert window.full_official_title(s).startswith(_dyn_prefix), \
+                f"{s.name} 在仕进士全衔异常"
+for p in window.ministers + window.local_officials:
+    open_recs = [r for r in getattr(p, "junior_terms", None) or [] if r["end_year"] is None]
+    assert not open_recs, f"{p.name} 官员履历不应有未闭合初等职任期"
+# 考满升转确实发生，且升转链合法（相邻两任符合 JUNIOR_NEXT）
+advanced = [s for s in window.get_waiting_scholars() if len(s.junior_terms) >= 2]
+assert advanced, "expected junior advancement in scholar pool"
+for s in advanced:
+    bases = [junior_base(r["post"]) for r in s.junior_terms]
+    for a, b in zip(bases, bases[1:]):
+        assert b in JUNIOR_NEXT.get(a, ()), \
+            f"{s.name} 升转链断裂: {a} -> {b}"
+# 一甲不外放知府（翰林清贵不郡县）
+zhifu_notes = [s for s in appointed if "知府" in s.appoint_note]
+assert all(s.tier != 1 for s in zhifu_notes), "一甲不应外放知府"
+# 释褐者履历随人：转任朝臣/地方官后 junior_terms 不丢，且不早于初仕；
+# 籍贯随人带入（登科录 origin → 官员 origin）
+carried = [
+    p for p in window.ministers + window.local_officials
+    if getattr(p, "junior_terms", None)
+]
+assert carried, "officials should carry junior career history"
+for p in carried:
+    assert p.junior_terms[0]["start_year"] >= p.entry_year, \
+        f"{p.name} 回溯履历早于初仕"
+for s in appointed:
+    person = window.resolve_official_anywhere(s.id)
+    if person is not None and person.id != s.id:
+        assert getattr(person, "junior_terms", None), \
+            f"释褐进士 {s.name} 的初等官职履历在转任后丢失"
+        assert getattr(person, "origin", "") == s.origin, \
+            f"释褐进士 {s.name} 的籍贯未随人带入"
+# 在任官员人人有籍贯且为合法政区
+from dynasty.mixins.local_gov import REGIONS as _ALL_REGIONS
+for p in window.ministers + window.local_officials:
+    assert getattr(p, "origin", "") in _ALL_REGIONS, \
+        f"{p.name} 籍贯异常: {getattr(p, 'origin', '')!r}"
+# 全衔：以「大+国号」起、含散阶；加衔者为宫衔式；身后衔有赠官
+shoufu = window.get_post_holder(POST_SHOUFU)
+title = window.full_official_title(shoufu)
+assert title.startswith(_dyn_prefix) and ("大夫" in title or "郎" in title), \
+    f"首辅全衔格式异常: {title}"
+if shoufu.jiaxian:
+    assert "兼太子太" in shoufu.jiaxian, f"加衔应为宫衔式: {shoufu.jiaxian}"
+for m in window.ministers:
+    if not m.is_alive and getattr(m, "zengguan", ""):
+        assert window.full_official_title(m).endswith(f"赠{m.zengguan}"), \
+            f"{m.name} 身后全衔应殿以赠官"
+# 老于候选者按途称谓（老于翰苑/郎署/州县……）
+for s in window.scholars:
+    if s.status == SCHOLAR_STATUS_AGED_OUT:
+        assert scholar_aged_out_display(s).startswith("老于"), \
+            f"{s.name} 老于候选文案异常"
+
 # 朋党：立党有年、成员真实、党魁在党、党籍不悬空、纪事入档
 from dynasty.mixins.party import (
     PARTY_MAX_ACTIVE, PARTY_FIRST_YEAR, PARTY_MIN_MEMBERS,
@@ -485,9 +574,12 @@ from dynasty.mixins.party import (
 )
 assert window.parties or window.year < PARTY_FIRST_YEAR + 20, \
     "long-running dynasty should have seen parties form"
+# 朝廷演化在党争之后（补缺），官职变动会使势力账滞后一年，断言前先重算；
+# 成员亦可能于年中凋零跌破下限，补跑一次解散检查（与年度演化同构）
+window._party_update_leaders_and_power()
+window._party_disband_check()
 active_parties = [p for p in window.parties if not p.disbanded]
 assert len(active_parties) <= PARTY_MAX_ACTIVE, "too many concurrent parties"
-# 朝廷演化在党争之后（补缺），官职变动会使势力账滞后一年，断言前先重算
 window._party_update_leaders_and_power()
 valid_party_ids = {p.id for p in active_parties}
 for p in window.parties:
@@ -514,7 +606,9 @@ for o in window.ministers + window.local_officials:
         assert o.party_id in valid_party_ids, \
             f"{o.name} carries stale party_id {o.party_id}"
 # 党争纪事入档且格式完备；要事流入天下纪事
-assert window.party_events, "party events should be recorded"
+#（短祚之局或未及立党：与上文 parties 断言同一年份守卫）
+assert window.party_events or window.year < PARTY_FIRST_YEAR + 20, \
+    "long-running dynasty should have recorded party events"
 for ev in window.party_events[-30:]:
     assert ev.get("time") and ev.get("event"), "party event rows should carry time/text"
     if ev.get("party_id") is not None:
@@ -522,7 +616,7 @@ for ev in window.party_events[-30:]:
 assert any(
     ("党" in e.get("event", "") and ("朋" in e["event"] or "狱" in e["event"] or "逐" in e["event"]))
     for e in events
-), "chronicle should record notable party strife"
+) or not window.parties, "chronicle should record notable party strife"
 # 国史提示词含朋党节
 if window.parties:
     prompt = window.build_history_prompt()
@@ -693,6 +787,13 @@ assert window.emperor_empress == {} and not window.dowager_alive
 assert not window.minor_accession and window.education_done
 assert window.reclusion_years == 0 and not window.emperor_reclusive
 assert window.last_jingcha_year == -6 and window.dynasty_fall_reason == ""
+# 重开路径：宗室政治 / 和亲 / 宗禄占比复位（V1.60 状态权威表）
+assert window.clan_regent_pid is None and window.clan_regent_emperor_id is None, \
+    "restart should reset clan politics"
+assert window.steppe_heqin_khan == "" and window.steppe_heqin_year == 0 \
+    and window.heqin_last_year == 0, "restart should reset heqin bookkeeping"
+assert getattr(window, "_clan_stipend_ratio", None) == 0.0, \
+    "restart should reset the clan stipend ratio"
 
 # ===== 存档/读档：整局回环（新开局短跑 → 存 → 读 → 再跑三年）=====
 import json as _json
@@ -714,6 +815,12 @@ saved_events = len(window.event_happened)
 payload = window.build_save_payload()
 payload = _json.loads(_json.dumps(payload))  # 经真实 JSON 序列化回环
 window.apply_save_payload(payload)
+# 严格回环：存 → 读 → 再存，两份载荷逐字段一致（引用保序、骰值不重掷的硬校验）
+payload2 = _json.loads(_json.dumps(window.build_save_payload()))
+_p1, _p2 = dict(payload), dict(payload2)
+_p1.pop("saved_at", None)
+_p2.pop("saved_at", None)
+assert _p1 == _p2, "save→load→save payloads should be identical (modulo timestamp)"
 # 还原后：引用别名与索引缓存就绪
 assert window.shoufu_history is window.post_history["首辅"], \
     "load should re-alias shoufu_history"
@@ -722,12 +829,19 @@ assert window.empress_name == saved_empress and window.treasury == saved_treasur
 assert len(window.event_happened) == saved_events
 assert window.get_person_by_id(window.current_emperor_pid) is not None, \
     "load should rebuild people_by_id index"
-# 读档后继续推进三年：系统照常演化
+# 读档后继续推进三年：系统照常演化。
+# 读档后三年内亡国亦为合法演化之果（天寿将尽之局），只核年份推进与终局账目，
+# 不以「必须活满三年」判读档有损。
 for _ in range(3):
     if not window.ongame:
         break
     window.gamemin()
-assert window.year == saved_year + 3, "loaded dynasty should keep stepping years"
+assert window.year >= saved_year + 1, "loaded dynasty should keep stepping years"
+if window.ongame:
+    assert window.year == saved_year + 3
+else:
+    assert window.dynasty_die and window.dynasty_fall_reason, \
+        "ended run should carry a fall reason"
 # 对象引用保序：朋党成员桶与官员名录为同一批实例
 if window.parties:
     window._party_rebuild_buckets()
@@ -742,4 +856,116 @@ if window.parties:
 print(f"Save/load roundtrip OK: year {saved_year} → {window.year}, "
       f"{saved_people} people, empress {saved_empress or '（无）'}, "
       f"treasury {saved_treasury:.0f} 万两")
+
+# ===== V1.60 新系统：女性宗室 / 嫡庶 / 志节 / 宗室政治 / 和亲 =====
+from dynasty.models import FEMALE_RANK_LABEL
+females = [p for p in window.people if p.gender == "F"]
+assert females, "长局应育有女性宗室（公主/郡主/县主/宗女）"
+for p in females:
+    assert p.female_rank in (0, 1, 2, 3), f"unknown female_rank {p.female_rank}"
+    if p.female_rank and p.age >= 10:
+        assert p.title_name, f"受封女宗室 {p.name} 应有封号"
+        label = FEMALE_RANK_LABEL[p.female_rank]
+        assert not p.title or p.title.endswith(label), \
+            f"{p.name} 称号 {p.title!r} 与女封 {label} 不符"
+    if p.married:
+        assert isinstance(p.married, str) and p.married, "婚配对象须记名"
+# 男不冒女封、女不冒男爵
+for p in window.people:
+    if p.gender == "M":
+        assert p.female_rank == 0, f"{p.name}（男）不应有女封"
+    else:
+        assert p.title_rank == 0, f"{p.name}（女）不应有男系爵等"
+# 嫡庶：帝系诸子嫡先于庶、再按长幼
+emp_person = window.get_person_by_id(window.current_emperor_pid)
+if emp_person is not None:
+    sons_order = [s.is_diborn for s in window.get_sons_by_birth(emp_person, alive_only=False)]
+    if True in sons_order and False in sons_order:
+        _first_common = sons_order.index(False)
+        assert all(not x for x in sons_order[_first_common:]), \
+            "嫡子须整体先于庶子（承统序）"
+    if any(sons_order):
+        diborn_sons = [s for s in window.get_sons_by_birth(emp_person) if s.is_diborn]
+        if diborn_sons and window.next_emperor_pid is not None:
+            heir = window.get_person_by_id(window.next_emperor_pid)
+            if heir is not None:
+                assert heir.is_diborn, "有嫡子在，储君应为嫡出"
+# 官员志节字段：野心/清望皆在 1–9 量纲
+for o in window.ministers + window.local_officials:
+    assert 1 <= getattr(o, "ambition", 5) <= 9, f"{o.name} ambition out of range"
+    assert 1 <= getattr(o, "integrity", 5) <= 9, f"{o.name} integrity out of range"
+# 人物绑定纪事：subject 字段结构合法（触发与否系于时势，不强制存在）
+for e in events:
+    if "subject" in e:
+        assert e.get("subject"), "subject 字段不应为空"
+# 和亲账目：年份不超前、公主已字
+if window.steppe_heqin_year:
+    assert window.steppe_heqin_khan and window.steppe_heqin_year <= window.year
+    heqin_princesses = [
+        p for p in window.people
+        if p.gender == "F" and p.married == window.steppe_heqin_khan
+    ]
+    assert heqin_princesses, "和亲在约而公主未字可汗"
+# 宗室辅政：辅政王须为在世亲王
+if window.clan_regent_pid is not None:
+    regent = window.get_person_by_id(window.clan_regent_pid)
+    assert regent is not None and regent.is_alive and regent.gender == "M" \
+        and regent.title_rank == 1, "辅政王须为在世亲王"
+    assert window.clan_regent_emperor_id == window.emperor_id
+# 宗禄占比有界（0–1）
+assert 0.0 <= getattr(window, "_clan_stipend_ratio", 0.0) <= 1.0
+
+# ===== 旧档迁移：v1 存档缺新字段，读入自动补默认值并可继续演化 =====
+old_payload = _json.loads(_json.dumps(payload))
+old_payload["save_version"] = 1
+_v160_state_fields = {
+    "steppe_heqin_khan", "steppe_heqin_year", "heqin_last_year",
+    "clan_regent_pid", "clan_regent_emperor_id", "_clan_stipend_ratio",
+    "_clan_stipend_total",
+}
+old_payload["attrs"] = {
+    k: v for k, v in old_payload["attrs"].items() if k not in _v160_state_fields
+}
+_v160_person_fields = (
+    "is_diborn", "mother_name", "female_rank", "married", "fief_region", "reckless_count",
+)
+# V1.70（仕途履历与结衔）对象字段：v1 旧档一并剥除，验证自动补默认
+_v170_fields = {
+    "Minister": ("junior_terms", "tejin", "benguan", "origin"),
+    "LocalOfficial": ("junior_terms", "origin"),
+    "Scholar": ("junior_post", "junior_province", "junior_since_year", "junior_terms"),
+}
+for od in old_payload["objs"]:
+    if od["cls"] in ("Minister", "LocalOfficial"):
+        od["f"].pop("ambition", None)
+        od["f"].pop("integrity", None)
+        for fn in _v170_fields.get(od["cls"], ()):
+            od["f"].pop(fn, None)
+    elif od["cls"] == "Scholar":
+        for fn in _v170_fields["Scholar"]:
+            od["f"].pop(fn, None)
+    elif od["cls"] == "Person":
+        for fn in _v160_person_fields:
+            od["f"].pop(fn, None)
+window.apply_save_payload(old_payload)
+assert window.steppe_heqin_khan == "" and window.clan_regent_pid is None
+assert window.heqin_last_year == 0
+for o in window.ministers + window.local_officials:
+    assert 1 <= getattr(o, "ambition", 5) <= 9, "旧档朝臣应补默认野心"
+    assert 1 <= getattr(o, "integrity", 5) <= 9, "旧档朝臣应补默认清望"
+    assert getattr(o, "junior_terms", None) == [], "旧档官员应补空初等官职履历"
+    assert getattr(o, "origin", "") == "", "旧档官员应补空籍贯"
+for m in window.ministers:
+    assert getattr(m, "tejin", False) is False
+    assert getattr(m, "benguan", "") == ""
+for s in window.scholars:
+    assert getattr(s, "junior_post", "") == "" and getattr(s, "junior_terms", None) == []
+    # 旧档候铨进士身份列退回风味称谓而非报错
+    assert scholar_waiting_status_display(s)
+for p in window.people:
+    assert hasattr(p, "female_rank") and p.female_rank in (0, 1, 2, 3)
+    assert isinstance(getattr(p, "is_diborn", False), bool)
+window.gamemin()  # 迁移后继续演化一年不崩
+print("V1.60 systems OK: 女性宗室 %d（受封 %d）、旧档迁移补默认值通过"
+      % (len(females), sum(1 for p in females if p.female_rank)))
 sys.exit(0)

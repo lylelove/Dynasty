@@ -73,6 +73,10 @@ class RebellionMixin:
         chance = REBEL_BASE_CHANCE + (REBEL_MINLI_LEVEL - minli) * 0.008
         if self.get_dim(DIM_LIZHI) < 35.0:
             chance += 0.04      # 吏治败坏，有司抚绥无力
+        if getattr(self, "treasury", 999.0) <= 100.0:
+            chance += 0.03      # 库竭饷绝，饥民益无所恃（国库联动）
+        if getattr(self, "_extra_tax_active", False):
+            chance += 0.02      # 加派方殷，官逼民反
         if random.random() >= chance:
             return
 

@@ -20,7 +20,7 @@ from dynasty.models import (
     EunuchOfficial, Scholar, Party, RebelArmy,
 )
 
-SAVE_VERSION = 1
+SAVE_VERSION = 2
 SAVE_DIR_NAME = "saves"
 
 # 入档对象类型表（按类名重建）
@@ -29,6 +29,39 @@ _CLS_REGISTRY = {
         Person, Minister, LocalOfficial, MilitaryOfficial,
         EunuchOfficial, Scholar, Party, RebelArmy,
     )
+}
+
+# 旧档对象缺字段时的默认值（版本迁移：不重掷骰值，只补新字段之缺省）。
+# 新增模型字段时在此登记默认值，旧档读入即自动补齐。
+_OBJ_FIELD_DEFAULTS = {
+    Person: {
+        "is_diborn": False,      # 嫡出（皇后所生）
+        "mother_name": "",       # 生母（帝系后妃之名）
+        "female_rank": 0,        # 女封：1 公主 / 2 郡主 / 3 县主（0=非女封）
+        "married": "",           # 女系婚配（驸马 / 和亲可汗之名；男系不用）
+        "fief_region": "",       # 封国所在政区（亲王/郡王就国之省）
+        "reckless_count": 0,     # 愚王不法累计（宗室政治，见 family.py）
+    },
+    Minister: {
+        "ambition": 5,           # 野心（1–9：权臣之资）
+        "integrity": 5,          # 清望（1–9：名节之谓）
+        "junior_terms": [],      # 初等官职履历（见 career.py）
+        "tejin": False,          # 特进殊恩（散阶越至特进光禄大夫）
+        "benguan": "",           # 阁臣本官（入阁前所任尚书）
+        "origin": "",            # 籍贯（行省名）
+    },
+    LocalOfficial: {
+        "ambition": 5,
+        "integrity": 5,
+        "junior_terms": [],      # 初等官职履历（见 career.py）
+        "origin": "",            # 籍贯（行省名）
+    },
+    Scholar: {
+        "junior_post": "",       # 现任初等官职（及第即授）
+        "junior_province": "",   # 外任初职所在政区
+        "junior_since_year": 0,  # 现任初职起任之年
+        "junior_terms": [],      # 初等官职历任账
+    },
 }
 
 # 运行时件（非游戏状态）：显式跳过
@@ -110,9 +143,15 @@ class PersistenceMixin:
     # —— 解码 ——
 
     def apply_save_payload(self, payload):
-        """按快照还原整局状态（先 init_game_state 复位，再覆写）。"""
-        if payload.get("save_version") != SAVE_VERSION:
-            raise ValueError(f"存档版本不兼容：{payload.get('save_version')}")
+        """按快照还原整局状态（先 init_game_state 复位，再覆写）。
+
+        版本兼容：只拒绝晚于本程序之档；旧版存档读入时，本程序新增的
+        状态字段与对象字段不在档内，由 init_game_state 的权威默认表与
+        _OBJ_FIELD_DEFAULTS 自动补缺省（不重掷骰值）。
+        """
+        version = payload.get("save_version")
+        if not isinstance(version, int) or version > SAVE_VERSION:
+            raise ValueError(f"存档版本不兼容：{version}")
         objs = {}
         for od in payload["objs"]:
             cls = _CLS_REGISTRY.get(od["cls"])
@@ -139,6 +178,10 @@ class PersistenceMixin:
             inst = objs[od["oid"]]
             for fname, fval in od["f"].items():
                 setattr(inst, fname, dec(fval))
+            # 旧档缺字段：按默认表补齐（新字段向后迁移）
+            for fname, default in _OBJ_FIELD_DEFAULTS.get(type(inst), {}).items():
+                if fname not in od["f"]:
+                    setattr(inst, fname, default)
 
         self.init_game_state()
         for name, encoded in payload["attrs"].items():
