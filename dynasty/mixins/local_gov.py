@@ -552,7 +552,9 @@ class LocalGovMixin:
 
         卓异者不入「假升迁」：总督/巡抚/布政使/按察使/府尹/知府治绩为最者
         征诣阙下，入候擢池待朝堂虚位擢用（_promote_local_to_court），
-        原任所以「升迁」闭合并腾出席位；庸劣者罢黜；中平者调任。
+        原任所以「升迁」闭合并腾出席位；庸劣者罢黜；中平者真调任他省
+        同职（_transfer_local_official：空缺迁补，无缺则对调；两头闭账
+        开账，人才不灭失；皆无则致仕）。
         """
         awaiting_now = self._awaiting_pool()
         for key in list(self.local_posts.keys()):
@@ -588,11 +590,23 @@ class LocalGovMixin:
                 reason = random.choice(["罢", "劾罢"])
                 self._remove_local_official(o, key, reason)
             else:
-                self._remove_local_official(
-                    o, key, "调任",
-                    event_text=f"{local_post_display(region, post, seat)}{o.name}考满，调任他省。"
-                    if post in (POST_ZONGDU, POST_XUNFU) else None,
-                )
+                new_key, swap = self._transfer_local_official(o, key)
+                if new_key is not None and post in (POST_ZONGDU, POST_XUNFU):
+                    old_display = local_post_display(region, post, seat)
+                    if swap is None:
+                        self._append_local_event(
+                            f"{old_display}{o.name}考满，"
+                            f"调任{local_post_display(*new_key)}。"
+                        )
+                    else:
+                        partner, p_old_key = swap
+                        self._append_local_event(
+                            f"{old_display}{o.name}考满，"
+                            f"与{local_post_display(*p_old_key)}{partner.name}对调。"
+                        )
+                elif new_key is None:
+                    # 他省同职无缺亦无可对调（残局偶发），退而致仕
+                    self._remove_local_official(o, key, "致仕")
 
     def _awaiting_pool(self):
         """候擢池：治绩征诣阙下、离任待朝堂擢用者。"""
@@ -738,12 +752,12 @@ class LocalGovMixin:
         self._apply_local_post_floor(o, new_key[1])
         self._open_local_term(o, *new_key)
 
-    def _move_local_official(self, o, new_key):
-        """在任地方官移任（升迁）：须先寻得现席，防误清他人席位。"""
+    def _move_local_official(self, o, new_key, exit_reason="升迁"):
+        """在任地方官移任（升迁/调任）：须先寻得现席，防误清他人席位。"""
         old_key = self._find_local_key(o)
         if old_key is None:
             return
-        self._close_local_term(o, old_key, "升迁")
+        self._close_local_term(o, old_key, exit_reason)
         self.local_posts[old_key] = None
         self.local_posts[new_key] = o.id
         o.post = new_key[1]
@@ -752,6 +766,49 @@ class LocalGovMixin:
         o.post_since_year = self.year
         self._apply_local_post_floor(o, new_key[1])
         self._open_local_term(o, *new_key)
+
+    def _transfer_local_official(self, o, key):
+        """考满中平者真调任他省同职：先迁他省空缺，无缺则与他省在任者对调。
+
+        返回 (new_key, swap)：swap 为 (对方, 对方原席) 或 None（空缺迁补）；
+        new_key 为 None 表示他省同职既无空缺亦无可对调者（残局偶发），
+        调用方退而致仕。
+        """
+        region, post, _ = key
+        vacancies = []
+        partners = []
+        for k in self._local_post_keys():
+            if k[1] != post or k[0] == region:
+                continue
+            oid = self.local_posts.get(k)
+            if oid is None:
+                vacancies.append(k)
+                continue
+            p = self.get_official_by_id(oid)
+            if (p is not None and p.is_alive and not p.retired
+                    and self.year - p.post_since_year >= 1):
+                partners.append((k, p))
+        if vacancies:
+            new_key = random.choice(vacancies)
+            self._move_local_official(o, new_key, "调任")
+            return new_key, None
+        if partners:
+            p_key, p = random.choice(partners)
+            # 对调：双方同时离席互换；_move_local_official 依赖在位映射，
+            # 一方先行落席会使另一方「无席可寻」，故两头闭账后手工互易
+            self._close_local_term(o, key, "调任")
+            self._close_local_term(p, p_key, "调任")
+            self.local_posts[key] = p.id
+            self.local_posts[p_key] = o.id
+            for off, new_key in ((o, p_key), (p, key)):
+                off.province = new_key[0]
+                off.prefecture = (
+                    new_key[2] if isinstance(new_key[2], str) else ""
+                )
+                off.post_since_year = self.year
+                self._open_local_term(off, *new_key)
+            return p_key, (p, p_key)
+        return None, None
 
     def _local_gov_merit(self):
         """政绩累计：贤能加绩，庸劣减绩（候擢者离任在途，不计）。"""

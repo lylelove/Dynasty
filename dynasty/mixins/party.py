@@ -240,6 +240,15 @@ class PartyMixin:
         party.founder_name = founder.name
         party.leader_id = founder.id
         founder.party_id = party.id
+        # 立党者即首任党魁，开党魁账
+        party.leader_history.append({
+            "mid": founder.id,
+            "name": founder.name,
+            "post": post_display(founder.post) if getattr(founder, "post", "") else "",
+            "start_year": self.year,
+            "end_year": None,
+            "end_reason": "",
+        })
         self.parties.append(party)
         return party
 
@@ -358,7 +367,11 @@ class PartyMixin:
     # —— 党魁与势力 ——
 
     def _party_update_leaders_and_power(self):
-        """重建成员桶并重算各党势力（成员官权×材具之和）与党魁（势最大者）。"""
+        """重建成员桶并重算各党势力（成员官权×材具之和）与党魁（势最大者）。
+
+        势力逐年落账（power_history），党魁易人则闭旧账开新账
+        （leader_history），供党派详情弹窗的势力折线图与历任党魁表取用。
+        """
         buckets = self._party_rebuild_buckets()
         for p in self.active_parties():
             members = buckets[p.id]["active"]
@@ -369,7 +382,66 @@ class PartyMixin:
                     continue     # 党魁例以朝臣为之（封疆大吏遥附而已）
                 if best is None or official_power(o) > official_power(best):
                     best = o
-            p.leader_id = best.id if best is not None else None
+            self._set_party_leader(p, best.id if best is not None else None, best)
+            self._record_party_power(p, len(members))
+
+    def _new_leader_rec(self, o):
+        """党魁账开账记录（存名与所居官职，不存引用）。"""
+        return {
+            "mid": o.id,
+            "name": o.name,
+            "post": post_display(o.post) if getattr(o, "post", "") else "",
+            "start_year": self.year,
+            "end_year": None,
+            "end_reason": "",
+        }
+
+    def _leader_exit_reason(self, old_id):
+        """党魁去位缘由考：按其人存殁去留推断（卒/去职/势衰）。"""
+        person = self.resolve_official_anywhere(old_id) if old_id is not None else None
+        if person is None:
+            return "身故"
+        if not getattr(person, "is_alive", False):
+            return "卒"
+        if getattr(person, "retired", False):
+            return "去职"
+        return "势衰"
+
+    def _set_party_leader(self, party, new_id, new_obj, end_reason=None):
+        """党魁沿革落账：易人则闭旧账（缘由见 _leader_exit_reason）开新账。
+
+        旧档迁移：有现任而无开账者（leader_history 为空）自本年补开一笔。
+        解散时以 end_reason="党散" 闭账，不再开新账。
+        """
+        if new_id == party.leader_id:
+            if new_id is not None and not any(
+                rec.get("end_year") is None for rec in party.leader_history
+            ):
+                party.leader_history.append(self._new_leader_rec(new_obj))
+            return
+        for rec in reversed(party.leader_history):
+            if rec.get("end_year") is None:
+                rec["end_year"] = self.year
+                rec["end_reason"] = end_reason or self._leader_exit_reason(
+                    party.leader_id
+                )
+                break
+        party.leader_id = new_id
+        if new_obj is not None:
+            party.leader_history.append(self._new_leader_rec(new_obj))
+
+    def _record_party_power(self, party, members_n):
+        """势力轨迹落账：每年一点（年内二次重算，后者覆写前者）。"""
+        hist = party.power_history
+        if hist and hist[-1].get("year") == self.year:
+            hist[-1]["power"] = party.power
+            hist[-1]["members"] = members_n
+        else:
+            hist.append({
+                "year": self.year,
+                "power": party.power,
+                "members": members_n,
+            })
 
     # —— 倾轧与党狱 ——
 
@@ -733,7 +805,8 @@ class PartyMixin:
         party.disbanded = True
         party.disbanded_year = self.year
         party.power = 0
-        party.leader_id = None
+        self._set_party_leader(party, None, None, end_reason="党散")
+        self._record_party_power(party, 0)
         for m in getattr(self, "ministers", []):
             if m.party_id == party.id:
                 m.party_id = None
@@ -758,6 +831,7 @@ class PartyMixin:
             "party_id": party.id if party is not None else None,
             "party": party.name if party is not None else "",
             "event": text,
+            "notable": notable,   # 党派势力图之标注（旧档无此键，取默认 False）
         })
         if notable:
             self.event_happened.append({

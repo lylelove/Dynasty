@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QTabWidget, QTableWidget, QSlider, QTableWidgetItem,
     QTreeWidget, QTreeWidgetItem, QComboBox, QSplitter, QAbstractItemView,
     QPlainTextEdit, QApplication, QFrame, QGridLayout, QProgressBar,
+    QScrollArea,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
@@ -1599,9 +1600,10 @@ class DynastyApp(
             self.show_party_detail_dialog(int(pid))
 
     def show_party_detail_dialog(self, pid):
-        """弹出党派详情：党风、党魁、势力、成员名录（可点开个人详情）与党争始末。"""
+        """弹出党派详情：沿革（势力折线图 + 历任党魁）、成员名录与党争始末。"""
         from dynasty.mixins.court import post_display
         from dynasty.mixins.local_gov import local_official_title
+        from dynasty.party_chart import PartyPowerChartWidget
 
         p = self.get_party_by_id(pid)
         if p is None:
@@ -1609,7 +1611,7 @@ class DynastyApp(
 
         dialog = QDialog(self)
         dialog.setWindowTitle(f"朋党 · {p.name}")
-        dialog.resize(640, 600)
+        dialog.resize(780, 680)
         layout = QVBoxLayout()
 
         section = QLabel(f"「{p.name}」")
@@ -1619,24 +1621,154 @@ class DynastyApp(
         members = self.party_members(p.id)
         active_members = [o for o in members if o.is_alive and not o.retired]
         leader = self.resolve_official_anywhere(p.leader_id)
+        leader_history = getattr(p, "leader_history", None) or []
+        power_history = getattr(p, "power_history", None) or []
+        peak_power = max([r.get("power", 0) for r in power_history], default=0)
+        leader_years = 0
+        for rec in leader_history:
+            if rec.get("end_year") is None:
+                leader_years = self.year - rec.get("start_year", self.year)
+                break
+
+        tabs = QTabWidget()
+        layout.addWidget(tabs, 1)
+
+        # —— 页一「沿革」：具体信息 + 势力折线图 + 历任党魁 ——
+        origin_tab = QWidget()
+        org_v = QVBoxLayout(origin_tab)
+        org_v.setContentsMargins(6, 8, 6, 6)
         form = QFormLayout()
         form.addRow("党风:", QLabel(p.style))
-        form.addRow("党魁:", QLabel(leader.name if leader is not None else "（虚悬）"))
+        form.addRow(
+            "党魁:",
+            QLabel(
+                f"{leader.name}（在魁 {leader_years} 年）"
+                if leader is not None else "（虚悬）"
+            ),
+        )
         form.addRow(
             "立党:",
             QLabel(f"{self.format_year_era(p.founded_year)}（{p.founder_name}所创）"),
         )
-        form.addRow("人数:", QLabel(f"在任 {len(active_members)} / 总 {len(members)}"))
-        form.addRow("势力:", QLabel(str(p.power) if not p.disbanded else "—"))
-        form.addRow("胜绩:", QLabel(f"党争得手 {p.strife_wins} 次"))
         if p.disbanded:
-            form.addRow("状态:", QLabel(f"已散（{self.format_year_era(p.disbanded_year)}）"))
-        layout.addLayout(form)
+            form.addRow("党散:", QLabel(self.format_year_era(p.disbanded_year)))
+        form.addRow("人数:", QLabel(f"在任 {len(active_members)} / 总 {len(members)}"))
+        form.addRow(
+            "势力:",
+            QLabel(
+                f"今 {p.power}　·　峰 {peak_power}"
+                if not p.disbanded else f"—（峰值 {peak_power}）"
+            ),
+        )
+        form.addRow("胜绩:", QLabel(f"党争得手 {p.strife_wins} 次"))
+        form.addRow("魁替:", QLabel(f"历任党魁 {len(leader_history)} 人"))
+        if getattr(p, "eunuch_allied", False):
+            form.addRow(
+                "附阉:",
+                QLabel(
+                    f"{self.format_year_era(p.eunuch_allied_year)}附司礼监为奥援"
+                    if p.eunuch_allied_year else "附司礼监为奥援"
+                ),
+            )
+        org_v.addLayout(form)
 
+        chart_section = QLabel("势力沿革")
+        chart_section.setObjectName("section_label")
+        org_v.addWidget(chart_section)
+        chart_hint = QLabel(
+            "上标历任党魁分段，◆ 竖线为党争要事（悬停查看逐年势力与纪事）"
+        )
+        chart_hint.setObjectName("hint_label")
+        org_v.addWidget(chart_hint)
+        chart = PartyPowerChartWidget(
+            power_history,
+            leader_history,
+            [e for e in self.party_events if e.get("party_id") == p.id],
+            year_fmt=self.format_year_era,
+        )
+        chart_scroll = QScrollArea()
+        chart_scroll.setWidget(chart)
+        chart_scroll.setWidgetResizable(False)
+        chart_scroll.setAlignment(Qt.AlignCenter)
+        org_v.addWidget(chart_scroll)
+        # 默认滚到最右（近年）；显示后再校一次，防布局未定时值不生效
+        def _scroll_chart_end():
+            bar = chart_scroll.horizontalScrollBar()
+            bar.setValue(bar.maximum())
+        chart_scroll.horizontalScrollBar().rangeChanged.connect(
+            lambda _lo, _hi: _scroll_chart_end()
+        )
+        _scroll_chart_end()
+
+        leaders_section = QLabel("历任党魁")
+        leaders_section.setObjectName("section_label")
+        org_v.addWidget(leaders_section)
+        lead_table = QTableWidget()
+        lead_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        lead_table.setColumnCount(5)
+        lead_table.setHorizontalHeaderLabels(
+            ["起任", "迄任", "党魁", "时任官职", "去位缘由"]
+        )
+        lead_table.verticalHeader().setVisible(False)
+        lead_table.setColumnWidth(0, 110)
+        lead_table.setColumnWidth(1, 110)
+        lead_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        lead_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        lead_table.setColumnWidth(4, 90)
+        lead_table.setRowCount(0)
+        for i, rec in enumerate(reversed(leader_history)):
+            lead_table.insertRow(i)
+            lead_table.setItem(
+                i, 0, QTableWidgetItem(self.format_year_era(rec.get("start_year")))
+            )
+            lead_table.setItem(
+                i, 1,
+                QTableWidgetItem(
+                    "在任" if rec.get("end_year") is None
+                    else self.format_year_era(rec.get("end_year"))
+                ),
+            )
+            name_item = QTableWidgetItem(rec.get("name", ""))
+            name_item.setData(Qt.UserRole, rec.get("mid"))
+            name_item.setToolTip("点击姓名查看详情")
+            lead_table.setItem(i, 2, name_item)
+            lead_table.setItem(i, 3, QTableWidgetItem(rec.get("post", "") or "—"))
+            lead_table.setItem(
+                i, 4,
+                QTableWidgetItem(
+                    "在任" if rec.get("end_year") is None
+                    else (rec.get("end_reason") or "—")
+                ),
+            )
+
+        def on_leader_clicked(row, column):
+            if column != 2:
+                return
+            item = lead_table.item(row, 2)
+            if not item:
+                return
+            oid = item.data(Qt.UserRole)
+            if oid is None:
+                return
+            person = self.resolve_official_anywhere(int(oid))
+            if person is None:
+                return
+            if getattr(person, "is_military", False):
+                self.show_military_detail_dialog(person.id)
+            elif hasattr(person, "province"):
+                self.show_local_official_detail_dialog(person.id)
+            else:
+                self.show_minister_detail_dialog(person.id)
+
+        lead_table.cellClicked.connect(on_leader_clicked)
+        org_v.addWidget(lead_table)
+        tabs.addTab(origin_tab, "沿革")
+
+        # —— 页二「成员」：党内名录（可点开个人详情）——
+        member_tab = QWidget()
+        mem_v = QVBoxLayout(member_tab)
+        mem_v.setContentsMargins(6, 8, 6, 6)
         if members:
-            member_section = QLabel("党内名录")
-            member_section.setObjectName("section_label")
-            layout.addWidget(member_section)
             table = QTableWidget()
             table.setEditTriggers(QAbstractItemView.NoEditTriggers)
             table.setColumnCount(5)
@@ -1693,11 +1825,15 @@ class DynastyApp(
                     self.show_minister_detail_dialog(person.id)
 
             table.cellClicked.connect(on_member_clicked)
-            layout.addWidget(table, 1)
+            mem_v.addWidget(table, 1)
+        else:
+            mem_v.addWidget(QLabel("（无成员记录）"))
+        tabs.addTab(member_tab, f"成员（{len(members)}）")
 
-        events_section = QLabel("党争始末")
-        events_section.setObjectName("section_label")
-        layout.addWidget(events_section)
+        # —— 页三「纪事」：党争始末 ——
+        events_tab = QWidget()
+        ev_v = QVBoxLayout(events_tab)
+        ev_v.setContentsMargins(6, 8, 6, 6)
         ev_table = QTableWidget()
         ev_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         ev_table.setColumnCount(2)
@@ -1711,7 +1847,8 @@ class DynastyApp(
             ev_table.insertRow(i)
             ev_table.setItem(i, 0, QTableWidgetItem(ev.get("time", "")))
             ev_table.setItem(i, 1, QTableWidgetItem(ev.get("event", "")))
-        layout.addWidget(ev_table, 1)
+        ev_v.addWidget(ev_table, 1)
+        tabs.addTab(events_tab, f"纪事（{len(evs)}）")
 
         close_btn = QPushButton("关闭")
         close_btn.clicked.connect(dialog.accept)

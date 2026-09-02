@@ -280,6 +280,25 @@ for key, recs in window.local_post_history.items():
             assert cur.id in seated_ids, \
                 f"promoted-away official {rec['name']} vanished without a trace"
 
+# 「调任」离任者须真调他省同职：历任账中必有紧随其后的新任期（出省且不变职）
+for key, recs in window.local_post_history.items():
+    for rec in recs:
+        if rec.get("exit") != "调任":
+            continue
+        rid = rec.get("mid")
+        successors = [
+            (k2, r2)
+            for k2, recs2 in window.local_post_history.items()
+            for r2 in recs2
+            if r2 is not rec and r2.get("mid") == rid
+            and r2["start_year"] >= (rec["end_year"] or window.year)
+        ]
+        assert successors, \
+            f"transferred official {rec['name']} never arrived anywhere"
+        k2, _r2 = min(successors, key=lambda kr: (kr[1]["start_year"], kr[0]))
+        assert k2[0] != key[0], f"{rec['name']} 调任未出省（{key} -> {k2}）"
+        assert k2[1] == key[1], f"{rec['name']} 调任变了官职（{key} -> {k2}）"
+
 # 国史提示词含地方治理节
 prompt = window.build_history_prompt()
 assert "【六、地方治理" in prompt, "history prompt should include 地方治理 section"
@@ -600,6 +619,54 @@ for p in window.parties:
         assert leader is not None and getattr(leader, "party_id", None) == p.id, \
             f"{p.name} leader should be a party member"
         assert not hasattr(leader, "province"), "party leader should be a court official"
+# 党魁沿革账（党派详情弹窗之据）：首任即立党者，除末任外皆已闭账，
+# 解散之党末账缘由为「党散」且闭于解散之年
+for p in window.parties:
+    lh = p.leader_history
+    assert lh, f"{p.name} should keep a leader ledger"
+    assert lh[0]["start_year"] == p.founded_year, \
+        f"{p.name} first leader should date from founding"
+    assert lh[0]["name"] == p.founder_name, "first leader should be the founder"
+    for i, rec in enumerate(lh):
+        assert rec["end_year"] is None or rec["end_year"] >= rec["start_year"], \
+            f"{p.name} leader term years inverted"
+        if i + 1 < len(lh):
+            assert rec["end_year"] is not None, \
+                f"{p.name} only the last leader term may stay open"
+            assert lh[i + 1]["start_year"] >= rec["start_year"], \
+                f"{p.name} leader ledger out of order"
+    if p.disbanded:
+        assert lh[-1]["end_year"] is not None, \
+            f"{p.name} disbanded party must close its leader ledger"
+        assert lh[-1]["end_reason"] == "党散"
+    elif p.leader_id is not None:
+        assert lh[-1]["end_year"] is None, "active leader term should stay open"
+# 势力轨迹：每年一点、年序无重，起于立党、终于党散之年/今年；党散岁末势归零
+for p in window.parties:
+    ph = p.power_history
+    assert ph, f"{p.name} should keep a power ledger"
+    years = [r["year"] for r in ph]
+    assert years == sorted(years) and len(set(years)) == len(years), \
+        f"{p.name} power ledger years must be unique and ordered"
+    assert ph[0]["year"] == p.founded_year, \
+        f"{p.name} power ledger should start at founding"
+    end_year = p.disbanded_year if p.disbanded else window.year
+    assert ph[-1]["year"] == end_year, \
+        f"{p.name} power ledger should reach {end_year}, got {ph[-1]['year']}"
+    if p.disbanded:
+        assert ph[-1]["power"] == 0, \
+            f"{p.name} power should drop to zero in its final year"
+# 党派势力图组件：以真实党派数据构建并离屏渲染一帧（烟测绘制路径）
+from dynasty.party_chart import PartyPowerChartWidget, event_short_label
+assert event_short_label("某党交章弹劾某官") == "弹劾"
+assert event_short_label("某党势倾朝野，兴大狱") == "党狱"
+p0 = window.parties[0]
+chart_w = PartyPowerChartWidget(
+    p0.power_history, p0.leader_history,
+    [e for e in window.party_events if e.get("party_id") == p0.id],
+    year_fmt=window.format_year_era,
+)
+assert chart_w.grab() and not chart_w.grab().isNull(), "chart should render headless"
 # 党籍不悬空：任何官员的 party_id 必指向现存党（解散即褫籍）
 for o in window.ministers + window.local_officials:
     if o.party_id is not None:

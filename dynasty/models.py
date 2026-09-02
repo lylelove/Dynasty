@@ -300,6 +300,12 @@ class Party:
         # 附阉（阉党）：权宦在位时或拥某党为奥援；权宦败则其党俱散
         self.eunuch_allied = False
         self.eunuch_allied_year = None      # 附阉之年（存殁考据）
+        # 历任党魁账：[{mid, name, post, start_year, end_year, end_reason}]
+        # （end_year None=在任；post 为开账时所居官职，存名不存引用）
+        self.leader_history = []
+        # 势力轨迹：[{year, power, members}]，每年一点（年内二次重算，
+        # 后者覆写前者），解散之年落 0 点——供党派势力折线图
+        self.power_history = []
 
 
 # 义军状态
