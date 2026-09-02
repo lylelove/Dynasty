@@ -192,8 +192,19 @@ class PersistenceMixin:
 
     def _after_load_fixups(self):
         """还原后的引用别名与索引重建。"""
-        from dynasty.mixins.court import POST_SHOUFU
+        from dynasty.mixins.court import POST_SHOUFU, ALL_POSTS
+        from dynasty.mixins.military import military_seat_keys
         # 首辅历任账与 post_history["首辅"] 必须同为一表（编码按值展开会裂为两份）
+        # 兼容旧档：缺新官职历任账时补空表
+        for post in ALL_POSTS:
+            self.post_history.setdefault(post, [])
+            if post not in self.court_posts:
+                self.court_posts[post] = None
+        # 旧档读入时新武职席位缺键即为虚位，补空表供递补
+        for key in military_seat_keys():
+            self.military_post_history.setdefault(key, [])
+            if key not in self.military_posts:
+                self.military_posts[key] = None
         self.shoufu_history = self.post_history[POST_SHOUFU]
         # 人物索引缓存
         self.people_by_id = {p.id: p for p in self.people}

@@ -444,12 +444,19 @@ class CareerMixin:
         from dynasty.mixins.court import (
             POST_SHOUFU, POST_CIFU, QUNFU_POSTS, SIX_MINISTRIES, SIX_DEPUTIES,
             POST_YUSHI_LEFT, POST_YUSHI_RIGHT, FUDUYUSHI_POSTS,
-            POST_TONGZHENGSHI, POST_DALISIQING, POST_HANLIN, POST_ZHANSHI,
-            POST_TAIPU,
+            POST_TONGZHENGSHI, POST_DALISIQING, POST_TAICHANG, POST_GUANGLU,
+            POST_HONGLU, POST_HANLIN, POST_ZHANSHI, POST_TAIPU, POST_JIJIU,
+            POST_QINTIAN, POST_SHANGBAO, POST_SHAOZHANSHI, POST_ZUOSHUZI,
+            POST_DOUJISHIZHONG,
         )
         from dynasty.mixins.local_gov import (
             POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI,
             POST_ANCHASHI, POST_FUYIN, POST_ZHIFU,
+        )
+        from dynasty.mixins.military import (
+            POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUDUQIANSHI, POST_ZONGBING,
+            POST_DUZHIHUISHI, POST_JINYIWEI, POST_ZHENFUSHI,
+            POST_TIDU_JINGYING, POST_SHOUBEI,
         )
         court_grade = {
             POST_SHOUFU: 10, POST_CIFU: 10,
@@ -459,7 +466,15 @@ class CareerMixin:
             POST_YUSHI_LEFT: 16, POST_YUSHI_RIGHT: 16,
             **{p: 14 for p in FUDUYUSHI_POSTS},
             POST_TONGZHENGSHI: 14, POST_DALISIQING: 14,
-            POST_HANLIN: 10, POST_ZHANSHI: 14, POST_TAIPU: 13,
+            POST_TAICHANG: 14, POST_GUANGLU: 13, POST_HONGLU: 12,
+            POST_HANLIN: 10, POST_ZHANSHI: 14, POST_SHAOZHANSHI: 12,
+            POST_ZUOSHUZI: 10, POST_JIJIU: 12, POST_QINTIAN: 10,
+            POST_SHANGBAO: 10, POST_TAIPU: 13, POST_DOUJISHIZHONG: 7,
+        }
+        military_grade = {
+            POST_ZUODUDU: 17, POST_DUDUTONGZHI: 17, POST_DUDUQIANSHI: 16,
+            POST_ZONGBING: 14, POST_DUZHIHUISHI: 16, POST_JINYIWEI: 14,
+            POST_ZHENFUSHI: 10, POST_TIDU_JINGYING: 17, POST_SHOUBEI: 16,
         }
         local_grade = {
             POST_ZONGDU: 14, POST_XUNFU: 12, POST_BUZHENGSHI: 15,
@@ -468,6 +483,8 @@ class CareerMixin:
         post = getattr(person, "post", "")
         if hasattr(person, "province"):
             return local_grade.get(post, 0)
+        if hasattr(person, "is_military"):
+            return military_grade.get(post, 0)
         if hasattr(person, "exam_year") and not hasattr(person, "entry_year"):
             # 在仕进士：现任初等官职在 junior_post（Scholar 无 post 字段）
             return junior_grade_of(getattr(person, "junior_post", ""))

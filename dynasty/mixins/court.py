@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """朝廷：内阁、六部（尚书/侍郎）、都察院、通政司、大理寺、翰林院、
-詹事府、太仆寺的自动演化（老病致仕、卒于任、递补拜相），另辖三公三孤
+詹事府、太仆寺、太常寺、光禄寺、鸿胪寺、国子监、钦天监、尚宝司及
+六科都给事中的自动演化（老病致仕、卒于任、递补拜相），另辖三公三孤
 加衔与卒后赠官。"""
 import math
 import random
@@ -8,27 +9,43 @@ import random
 from dynasty.models import Minister
 from dynasty.mixins.career import combined_jiaxian
 
-# 官职（明制）：内阁三级 + 六部 + 九卿 + 卿贰（侍郎/副都御史/翰林/詹事/太仆），共 26 职
+# 官职（明制）：内阁三级 + 六部 + 九卿（七员）+ 卿贰/寺监/翰苑/科道（十七员），共 35 职
 POST_SHOUFU = "首辅"
 POST_CIFU = "次辅"
 QUNFU_POSTS = ["群辅一", "群辅二", "群辅三"]   # 内阁大学士（不分先后，界面统称群辅）
 SIX_MINISTRIES = ["吏部尚书", "户部尚书", "礼部尚书", "兵部尚书", "刑部尚书", "工部尚书"]
 POST_LIBU_SHANGSHU = "礼部尚书"   # 知贡举：科举主考例行由礼部尚书充任
 SIX_DEPUTIES = ["吏部侍郎", "户部侍郎", "礼部侍郎", "兵部侍郎", "刑部侍郎", "工部侍郎"]
-# 九卿之列（六部之外）：都御史掌纠劾，通政使掌章奏出纳，大理寺卿掌谳狱
+# 九卿之列（六部之外）：都御史掌纠劾，通政使掌章奏出纳，大理寺卿掌谳狱，
+# 太常寺卿掌郊庙礼乐，光禄寺卿掌祭祀宴享，鸿胪寺卿掌朝会宾赞
 POST_YUSHI_LEFT = "左都御史"
 POST_YUSHI_RIGHT = "右都御史"
 FUDUYUSHI_POSTS = ["左副都御史", "右副都御史"]
 POST_TONGZHENGSHI = "通政使"
 POST_DALISIQING = "大理寺卿"
+POST_TAICHANG = "太常寺卿"
+POST_GUANGLU = "光禄寺卿"
+POST_HONGLU = "鸿胪寺卿"
 JIUQING_EXTRA_POSTS = [
     POST_YUSHI_LEFT, POST_YUSHI_RIGHT, POST_TONGZHENGSHI, POST_DALISIQING,
+    POST_TAICHANG, POST_GUANGLU, POST_HONGLU,
 ]
-# 卿贰之池：侍郎、副都御史与清华清要之职（储相之地）
+# 卿贰之池：侍郎、副都御史与清华清要 / 寺监 / 东宫 / 科道之职（储相之地）
+# —— 翰苑（掌院）、东宫（詹事/少詹事/左庶子）、监寺（太仆/国子祭酒/钦天监正/尚宝卿）、科道（都给事中）
 POST_HANLIN = "掌院学士"
 POST_ZHANSHI = "詹事"
 POST_TAIPU = "太仆寺卿"
-QINGYI_POOL = SIX_DEPUTIES + FUDUYUSHI_POSTS + [POST_HANLIN, POST_ZHANSHI, POST_TAIPU]
+POST_JIJIU = "国子监祭酒"
+POST_QINTIAN = "钦天监正"
+POST_SHANGBAO = "尚宝司卿"
+POST_SHAOZHANSHI = "少詹事"
+POST_ZUOSHUZI = "左庶子"
+POST_DOUJISHIZHONG = "都给事中"
+QINGYI_POOL = SIX_DEPUTIES + FUDUYUSHI_POSTS + [
+    POST_HANLIN, POST_ZHANSHI, POST_TAIPU,
+    POST_JIJIU, POST_QINTIAN, POST_SHANGBAO,
+    POST_SHAOZHANSHI, POST_ZUOSHUZI, POST_DOUJISHIZHONG,
+]
 ALL_POSTS = (
     [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS + SIX_MINISTRIES
     + JIUQING_EXTRA_POSTS + QINGYI_POOL
@@ -53,9 +70,18 @@ POST_PINJI = {
     **{p: "正三品" for p in FUDUYUSHI_POSTS},
     POST_TONGZHENGSHI: "正三品",
     POST_DALISIQING: "正三品",
+    POST_TAICHANG: "正三品",
+    POST_GUANGLU: "从三品",
+    POST_HONGLU: "正四品",
     POST_HANLIN: "正五品",
     POST_ZHANSHI: "正三品",
     POST_TAIPU: "从三品",
+    POST_JIJIU: "从四品",
+    POST_QINTIAN: "正五品",
+    POST_SHANGBAO: "正五品",
+    POST_SHAOZHANSHI: "正四品",
+    POST_ZUOSHUZI: "正五品",
+    POST_DOUJISHIZHONG: "正七品",
 }
 
 # 致仕：65 起逐年概率上升，75 强制（首辅恋栈：概率减半，78 强制）
@@ -115,7 +141,7 @@ EXIT_NO_SHIHAO = frozenset({"伏诛", "赐死"})  # 罪死多不获美谥
 
 
 def post_display(post):
-    """界面/纪事用职名：群辅一/二/三统称「群辅」；都御史冠以院名。"""
+    """界面/纪事用职名：群辅一/二/三统称「群辅」；都御史冠以院名，寺监冠全称。"""
     if post in QUNFU_POSTS:
         return "群辅"
     if post == POST_YUSHI_LEFT:
@@ -128,6 +154,26 @@ def post_display(post):
         return "翰林院掌院学士"
     if post == POST_ZHANSHI:
         return "詹事府詹事"
+    if post == POST_SHAOZHANSHI:
+        return "詹事府少詹事"
+    if post == POST_ZUOSHUZI:
+        return "詹事府左庶子"
+    if post == POST_JIJIU:
+        return "国子监祭酒"
+    if post == POST_QINTIAN:
+        return "钦天监监正"
+    if post == POST_SHANGBAO:
+        return "尚宝司卿"
+    if post == POST_TAICHANG:
+        return "太常寺卿"
+    if post == POST_GUANGLU:
+        return "光禄寺卿"
+    if post == POST_HONGLU:
+        return "鸿胪寺卿"
+    if post == POST_DOUJISHIZHONG:
+        return "六科都给事中"
+    if post == POST_TAIPU:
+        return "太仆寺卿"
     return post
 
 
@@ -292,6 +338,14 @@ class CourtMixin:
             return 13
         if post == POST_HANLIN:
             return 10
+        # 寺监清要与东宫辅弼：詹事/少詹/庶子/祭酒略次于翰林，资历门槛稍低
+        if post in (POST_ZHANSHI, POST_SHAOZHANSHI, POST_ZUOSHUZI, POST_JIJIU):
+            return 11
+        if post in (POST_TAICHANG, POST_GUANGLU, POST_HONGLU, POST_TAIPU):
+            return 12
+        # 钦天监正为技术官、都给事中为言官新锐，资历门槛最浅
+        if post in (POST_QINTIAN, POST_DOUJISHIZHONG, POST_SHANGBAO):
+            return 8
         return 12
 
     def _min_ability_for_post(self, post):
@@ -302,9 +356,13 @@ class CourtMixin:
             return 5
         if post == POST_YUSHI_LEFT or post == POST_YUSHI_RIGHT:
             return 4
-        # 储相清要之地与辅导东宫者不宜庸流
-        if post == POST_HANLIN or post == POST_ZHANSHI:
+        # 储相清要之地、东宫辅弼与祭酒、寺卿不宜庸流
+        if post in (POST_HANLIN, POST_ZHANSHI, POST_SHAOZHANSHI, POST_ZUOSHUZI,
+                    POST_JIJIU, POST_TAICHANG):
             return 4
+        # 钦天监正以术业为先、都给事中以敢言为先，材具门槛略宽
+        if post in (POST_QINTIAN, POST_DOUJISHIZHONG):
+            return 3
         return 3
 
     def _roll_entry_year(self, age, post, prior_tenure=0):
@@ -467,13 +525,20 @@ class CourtMixin:
             post_since = self.year
         m.post_since_year = post_since
         # 回溯初等官职履历：初仕 → 现职之间的观政/郎署/州县/侍郎诸任
-        # （阁臣多出翰苑，尚书侍郎多出郎署州县）
-        if post in ([POST_SHOUFU, POST_CIFU] + QUNFU_POSTS + [POST_HANLIN, POST_ZHANSHI]):
+        # （阁臣多出翰苑，尚书侍郎多出郎署州县，寺监多出翰苑/国子，科道自成一途）
+        if post in ([POST_SHOUFU, POST_CIFU] + QUNFU_POSTS + [POST_HANLIN, POST_ZHANSHI,
+                                                               POST_SHAOZHANSHI, POST_ZUOSHUZI]):
             track = random.choice(("hanlin", "bu", "local", "hanlin"))
             mid_bases = ("侍郎", "副都御史", "布政使", "巡抚")
         elif post in SIX_MINISTRIES or post == POST_YUSHI_LEFT or post == POST_YUSHI_RIGHT:
             track = random.choice(("bu", "local", "bu", "kedao"))
             mid_bases = ("侍郎", "布政使", "巡抚", "知府")
+        elif post in (POST_TAICHANG, POST_GUANGLU, POST_HONGLU, POST_JIJIU):
+            track = random.choice(("hanlin", "bu", "hanlin"))
+            mid_bases = ("侍读学士", "郎中", "按察司副使", "知府")
+        elif post in (POST_QINTIAN, POST_SHANGBAO, POST_DOUJISHIZHONG):
+            track = random.choice(("kedao", "bu", "hanlin"))
+            mid_bases = ("给事中", "监察御史", "主事", "评事")
         else:
             track = random.choice(("bu", "local", "kedao"))
             mid_bases = ("郎中", "知府", "按察司副使")
@@ -493,7 +558,7 @@ class CourtMixin:
         return m
 
     def init_court(self):
-        """开国组建朝廷：26 职各授一人；尚书已有资历，首辅偏年长。"""
+        """开国组建朝廷：35 职各授一人；尚书已有资历，首辅偏年长。"""
         self.court_last_emperor_id = self.emperor_id
         if not getattr(self, "post_history", None):
             self.post_history = empty_post_history()
@@ -1057,12 +1122,25 @@ class CourtMixin:
             if not moved:
                 break
 
-        # 极端情形（内阁连年凋零）：仍空的阁职直接招资深者，保证 26 职常满
+        # 极端情形（内阁连年凋零）：仍空的阁职直接招资深者，保证 35 职常满
         for post in [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS:
             if self.court_posts.get(post) is None:
                 m = self.recruit_minister(post, min_age=48, max_age=60)
                 if post == POST_SHOUFU:
                     self._append_court_event(f"擢{m.name}入阁为首辅，以补台阁之虚。")
+        # 兜底：遍历全部朝职，仍空者直接简用，保证 35 职常满（防同年多缺、阈值过严等极端）
+        for post in ALL_POSTS:
+            if self.court_posts.get(post) is None:
+                if post == POST_SHOUFU:
+                    self.recruit_minister(post, min_age=50, max_age=62)
+                elif post == POST_CIFU or post in QUNFU_POSTS:
+                    self.recruit_minister(post, min_age=48, max_age=58)
+                elif post in SIX_MINISTRIES or post == POST_YUSHI_LEFT:
+                    self.recruit_minister(post, min_age=42, max_age=55)
+                elif post in QINGYI_POOL:
+                    self.recruit_minister(post, min_age=38, max_age=52)
+                else:
+                    self.recruit_minister(post, min_age=40, max_age=52)
 
     def _best_holder_of(self, posts, for_post=None):
         """诸职在任者中能力最高者；同能力先取政绩著者，再取本任更久者。

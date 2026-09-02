@@ -596,12 +596,16 @@ class HistoryPromptMixin:
                 )
 
     def _build_military_section(self, lines):
-        """武臣：五军都督（同知）、九边总兵、各省都司与锦衣卫缇帅的将略军功，
+        """武臣：五军都督（左都督/同知/佥事）、九边总兵、各省都司、
+        京营提督、南京守备与锦衣卫缇帅/镇抚使的将略军功，
         供「武臣列传」选用。"""
         from dynasty.mixins.military import (
             BORDER_STATIONS, DUDU_COURTS, DUZHUI_PROVINCES, JINYIWEI_STATION,
-            POST_ZONGBING, POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUZHIHUISHI,
-            POST_JINYIWEI, MILITARY_EXIT_LABELS, military_post_display,
+            JINGYING_STATION, NANJING_STATION,
+            POST_ZONGBING, POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUDUQIANSHI,
+            POST_DUZHIHUISHI, POST_JINYIWEI, POST_ZHENFUSHI,
+            POST_TIDU_JINGYING, POST_SHOUBEI,
+            MILITARY_EXIT_LABELS, military_post_display,
         )
         if not getattr(self, "military_posts", None):
             return
@@ -612,9 +616,9 @@ class HistoryPromptMixin:
             "【七、武臣（选用素材：可附「武臣列传」，亦可散入各帝本纪边事之中）】"
         )
 
-        # 现任都督与同知
+        # 现任都督与同知、佥事
         for court in DUDU_COURTS:
-            for post in (POST_ZUODUDU, POST_DUDUTONGZHI):
+            for post in (POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUDUQIANSHI):
                 w = self.get_military_post_official(court, post, 0)
                 if w is None:
                     lines.append(f"　{military_post_display(court, post)}：（虚位）")
@@ -622,6 +626,21 @@ class HistoryPromptMixin:
                 tenure = max(0, self.year - w.post_since_year)
                 lines.append(
                     f"　{military_post_display(court, post)}{w.name}"
+                    f"（将略：{self._ability_label(w.ability)}，任 {tenure} 年，"
+                    f"军功{'累著' if w.merit >= 3 else ('平平' if w.merit > -2 else '不振')}）"
+                )
+        # 京营提督与南京守备（京畿与留都）
+        for station, post in (
+            (JINGYING_STATION, POST_TIDU_JINGYING),
+            (NANJING_STATION, POST_SHOUBEI),
+        ):
+            w = self.get_military_post_official(station, post, 0)
+            if w is None:
+                lines.append(f"　{military_post_display(station, post)}：（虚位）")
+            else:
+                tenure = max(0, self.year - w.post_since_year)
+                lines.append(
+                    f"　{military_post_display(station, post)}{w.name}"
                     f"（将略：{self._ability_label(w.ability)}，任 {tenure} 年，"
                     f"军功{'累著' if w.merit >= 3 else ('平平' if w.merit > -2 else '不振')}）"
                 )
@@ -645,20 +664,21 @@ class HistoryPromptMixin:
             )
         if duzhui:
             lines.append("　各省都指挥使（掌卫所军政）：" + "、".join(duzhui))
-        # 锦衣卫缇帅
-        jw = self.get_military_post_official(JINYIWEI_STATION, POST_JINYIWEI, 0)
-        if jw is None:
-            lines.append("　锦衣卫指挥使：（虚位，缉事无人）")
-        else:
-            tenure = max(0, self.year - jw.post_since_year)
-            conduct = (
-                "缉奸有功" if jw.merit >= 2
-                else ("办事平平" if jw.merit > -2 else "罗织苛察")
-            )
-            lines.append(
-                f"　锦衣卫指挥使{jw.name}（将略：{self._ability_label(jw.ability)}，"
-                f"任 {tenure} 年，{conduct}）"
-            )
+        # 锦衣卫缇帅与镇抚使（诏狱亲军）
+        for post in (POST_JINYIWEI, POST_ZHENFUSHI):
+            jw = self.get_military_post_official(JINYIWEI_STATION, post, 0)
+            if jw is None:
+                lines.append(f"　{military_post_display(JINYIWEI_STATION, post)}：（虚位，缉事无人）")
+            else:
+                tenure = max(0, self.year - jw.post_since_year)
+                conduct = (
+                    "缉奸有功" if jw.merit >= 2
+                    else ("办事平平" if jw.merit > -2 else "罗织苛察")
+                )
+                lines.append(
+                    f"　{military_post_display(JINYIWEI_STATION, post)}{jw.name}（将略：{self._ability_label(jw.ability)}，"
+                    f"任 {tenure} 年，{conduct}）"
+                )
 
         # 殉国与名将（供「武臣列传」取材）
         notable = []
