@@ -62,7 +62,14 @@ _OBJ_FIELD_DEFAULTS = {
         "junior_since_year": 0,  # 现任初职起任之年
         "junior_terms": [],      # 初等官职历任账
     },
+    Party: {
+        "eunuch_allied": False,  # 附阉（阉党奥援）
+        "eunuch_allied_year": None,
+        "leader_history": [],    # 历任党魁账（见 models.Party）
+        "power_history": [],     # 势力轨迹（逐年一点）
+    },
 }
+
 
 # 运行时件（非游戏状态）：显式跳过
 _SKIPPED_ATTRS = {"timer", "auto_run", "auto_speed"}
