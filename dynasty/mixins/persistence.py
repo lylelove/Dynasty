@@ -41,6 +41,7 @@ _OBJ_FIELD_DEFAULTS = {
         "married": "",           # 女系婚配（驸马 / 和亲可汗之名；男系不用）
         "fief_region": "",       # 封国所在政区（亲王/郡王就国之省）
         "reckless_count": 0,     # 愚王不法累计（宗室政治，见 family.py）
+        "traits": [],            # 皇帝性习（V1.90 四期；旧档在位者不补掷）
     },
     Minister: {
         "ambition": 5,           # 野心（1–9：权臣之资）
@@ -49,18 +50,41 @@ _OBJ_FIELD_DEFAULTS = {
         "tejin": False,          # 特进殊恩（散阶越至特进光禄大夫）
         "benguan": "",           # 阁臣本官（入阁前所任尚书）
         "origin": "",            # 籍贯（行省名）
+        "personality": [],       # 性情标签（V1.90；旧档无之则不书）
+        "nickname": "",          # 绰号（声望极端者得之）
+        "zi": "",                # 表字（V1.90 四期；旧档不补授）
+        "hao": "",               # 别号（致仕自号）
     },
     LocalOfficial: {
         "ambition": 5,
         "integrity": 5,
         "junior_terms": [],      # 初等官职履历（见 career.py）
         "origin": "",            # 籍贯（行省名）
+        "personality": [],       # 性情标签（V1.90）
+        "nickname": "",          # 绰号（清官/贪吏之目）
+        "zi": "",                # 表字
+        "hao": "",               # 别号（致仕自号）
+    },
+    MilitaryOfficial: {
+        "jue_rank": 0,           # 功臣爵等（0=无爵，见 mixins/nobility.py）
+        "jue_hao": "",           # 爵号（如「魏国公」之「魏」）
+        "jue_year": 0,           # 授爵之年
+        "jue_hereditary": False, # 世袭罔替（开国功臣之爵）
+        "personality": [],       # 性情标签（V1.90）
+        "nickname": "",          # 绰号（名将之目/败军之讥）
+        "zi": "",                # 表字
+        "tiequan": 0,            # 丹书铁券免死之数（0=无券）
+    },
+    EunuchOfficial: {
+        "personality": [],       # 性情标签（V1.90）
+        "nickname": "",          # 绰号（权宦之目）
     },
     Scholar: {
         "junior_post": "",       # 现任初等官职（及第即授）
         "junior_province": "",   # 外任初职所在政区
         "junior_since_year": 0,  # 现任初职起任之年
         "junior_terms": [],      # 初等官职历任账
+        "zi": "",                # 表字
     },
     Party: {
         "eunuch_allied": False,  # 附阉（阉党奥援）
@@ -215,6 +239,8 @@ class PersistenceMixin:
         self.shoufu_history = self.post_history[POST_SHOUFU]
         # 人物索引缓存
         self.people_by_id = {p.id: p for p in self.people}
+        # 旧档无妃嫔位号账而名单在：按名单补立（宠遇中平，见 harem.py）
+        self.rebuild_consorts_from_names()
 
     # —— 文件 ——
 
@@ -233,4 +259,6 @@ class PersistenceMixin:
         with open(path, "r", encoding="utf-8") as fh:
             payload = json.load(fh)
         self.apply_save_payload(payload)
+        # 人名索引按年缓存，读档后名录对象已换（app 党争页人名链接用），即时作废
+        self._official_name_index_cache = None
         return payload

@@ -49,16 +49,30 @@ UI：`app.py` 今上 Tab 后妃行 · 帝德另见 [10-emperor.md](./10-emperor.
 
 ## UI
 
-今上 Tab 帝卡之下一行字（`harem_summary_text`）：皇后 X　·　太后 Y 垂帘（若摄政）
-　·　外戚 Z 势谨厚/渐盛/骄横。
+今上 Tab 帝卡之下的椒房面板五格（`harem_panel_texts`）：中宫 / 妃嫔 / 太后 /
+皇嗣 / 外戚。妃嫔格以宠为序举前二（位号+姓，如「贵妃廖氏」），缀总人数。
 
 ## V2 扩展点
 
-后妃实体化（入 `people` 女系）、皇子生母（子以母贵——储位争夺）、
-公主和亲（联 foreign 系统）、外戚入朝占席（废帝立新之局）。
+后妃实体化（入 `people` 女系）、储位争夺（母宠系子）、外戚入朝占席（废帝立新之局）。
 
 ## V1.60 增补
 
 帝系子女的生母归属在 family 落库（`_pick_child_mother`：皇后所出为嫡），
 本模块的 `empress_name` / `consort_names` 即其取材来源——后妃由此与宗室世系接榫
 （嫡庶承统见 [08-succession.md](./08-succession.md)）。
+
+## V1.90 四期增补：妃嫔位号与宠衰
+
+- **位号账** `state.consorts`：`[{name, surname, title, favor}]`（新君纳妃时
+  `_roll_new_consorts` 立，位号自 `fl.CONSORT_TITLE_POOL` 取不相重者，
+  宠遇 30–70 中平掷定）；`consort_names` 为其姓名视图（槽位 `{妃}` 与
+  生母之选取用），两表同源同步。旧档读入经 `_after_load_fixups` →
+  `rebuild_consorts_from_names` 按名单补立（宠遇中平）。
+- **宠衰** `_harem_consort_yearly`（年度，纯风味）：宠 ±6 随机消长；
+  - **晋位**：宠 ≥78 而位号犹卑者 12% 进位（取在位未占之更尊者，
+    纪事「进某为贵妃」）；
+  - **母以子贵**：family `_pick_child_mother` 妃所出者加宠 +18（经
+    `_harem_mother_boost`），宠极则随生进位（纪事「以皇子之贵」）；
+  - **妒争**（3%）：两妃相倾之笔；**失宠**（3%）：宠 <30 者屏居别宫之笔。
+- 均走 `_append_harem_event` 通道入编年，不动国运四维。

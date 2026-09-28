@@ -11,6 +11,7 @@ import random
 
 from dynasty.mixins.dimensions import DIM_JUNBEI, DIM_MINLI
 from dynasty.mixins.military import POST_ZONGBING
+from dynasty import flavor as fl
 
 # 草原兵势（0–100）
 STEPPE_UNIFY_CHANCE = 0.025          # 诸部离散时，逐年一统之机
@@ -78,9 +79,8 @@ class ForeignMixin:
                 # 可汗之政衰，诸部复离散
                 heqin_broken = self.heqin_active()
                 self._append_foreign_event(
-                    f"草原诸部叛{self.steppe_khan}，可汗为部人所杀，"
-                    f"塞外复分为诸部，互市如故。",
-                )
+            fl.khan_dead_text(self.steppe_khan),
+        )
                 if heqin_broken:
                     self.record_person_event(
                         f"可汗{self.steppe_khan}为部人所杀，和亲之约遂绝，"
@@ -104,10 +104,9 @@ class ForeignMixin:
                 self.steppe_heqin_khan = ""
                 self.steppe_strength = max(STEPPE_UNIFY_STRENGTH, self.steppe_strength + 25.0)
                 self._append_foreign_event(
-                    f"草原雄桀{self.steppe_khan}并吞诸部，自立为可汗，"
-                    f"控弦之士数十万，边郡告警。",
-                    notable=True,
-                )
+            fl.steppe_unify_text(self.steppe_khan),
+            notable=True,
+        )
         self.steppe_strength = max(10.0, min(100.0, self.steppe_strength))
 
     # —— 和亲 ——
@@ -173,9 +172,8 @@ class ForeignMixin:
                 general.merit += 2
             self.dynasty_hp = min(100.0, self.dynasty_hp + 1.0)
             self._append_foreign_event(
-                (f"{self.steppe_khan}遣骑犯边，" if self.steppe_khan else "虏骑犯边，")
-                + "守将坚壁清野，纵奇兵邀击，斩获甚众，虏遁去，边人安堵。",
-            )
+            fl.raid_repel_text(self.steppe_khan),
+        )
             return
         if junbei < 35.0 and self.steppe_strength > 60.0 and random.random() < 0.45:
             # 大举入犯
@@ -190,10 +188,9 @@ class ForeignMixin:
                 extra = "警闻于朝，京师戒严，议者争言南迁，人心汹汹。"
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 2.0)
             self._append_foreign_event(
-                (f"{self.steppe_khan}悉众大举入犯，" if self.steppe_khan else "虏悉众大举入犯，")
-                + "连陷边堡，烽火彻于畿甸，掳掠人畜百万计而去。" + extra,
-                notable=True,
-            )
+            fl.steppe_grand_raid_text(self.steppe_khan, bool(extra)),
+            notable=True,
+        )
             return
         # 寻常钞掠
         self.charge_war_cost(30.0)
@@ -201,7 +198,7 @@ class ForeignMixin:
         self.bump_dim(DIM_MINLI, -1.5)
         self.treasury = max(0.0, self.treasury - 20.0)
         self._append_foreign_event(
-            "虏骑零骑入钞边堡，驱掠人畜，官军逐之，不及而还。",
+            fl.raid_small_text(),
         )
 
     def _steppe_breach_check(self):
@@ -218,10 +215,9 @@ class ForeignMixin:
             and random.random() < STEPPE_BREACH_CHANCE
         ):
             self._append_foreign_event(
-                f"{self.steppe_khan}悉控弦之士破关而南，边将望风奔溃，"
-                f"胡骑长驱，京师陷，国祚遂终——史所谓「以边衅亡国」者。",
-                notable=True,
-            )
+            fl.steppe_breach_text(self.steppe_khan),
+            notable=True,
+        )
             self.dynasty_hp = 0.0
             self._dynasty_collapse("边衅")
 
@@ -237,9 +233,9 @@ class ForeignMixin:
             ):
                 self.wokou_active = True
                 self._append_foreign_event(
-                    "海寇连樯犯沿海诸郡，所过焚掠，海道梗塞，商旅不行。",
-                    notable=True,
-                )
+            fl.wokou_rise_text(),
+            notable=True,
+        )
             return
         self.bump_dim(DIM_MINLI, -0.8)
         self.treasury = max(0.0, self.treasury - 15.0)
@@ -250,9 +246,9 @@ class ForeignMixin:
                 general.merit += 2
             self.dynasty_hp = min(100.0, self.dynasty_hp + 1.5)
             self._append_foreign_event(
-                "官军大破海寇于海上，焚其舟舰，余党遁去，海道复通。",
-                notable=True,
-            )
+            fl.wokou_pacify_text(),
+            notable=True,
+        )
 
     # —— 朝贡 ——
 
@@ -262,9 +258,8 @@ class ForeignMixin:
             state_name = random.choice(self.tributary_names)
             self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
             self._append_foreign_event(
-                f"{state_name}遣使入贡方物，朝廷宴劳甚厚，还赐袭衣彩币，"
-                f"诸蕃以次朝于阙下。",
-            )
+            fl.tribute_text(state_name),
+        )
 
     # —— 武备联动 ——
 
@@ -284,9 +279,7 @@ class ForeignMixin:
     # —— 纪事 ——
 
     def _append_foreign_event(self, text, notable=False):
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        time_str = self.era_time_now()
         if notable:
             self.event_happened.append({
                 "time": time_str,

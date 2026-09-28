@@ -15,6 +15,7 @@ from dynasty.models import (
 )
 from dynasty.mixins.dimensions import DIM_MINLI, DIM_LIZHI, DIM_JUNBEI
 from dynasty.mixins.military import POST_ZONGBING
+from dynasty import flavor as fl
 
 # 蜂起条件与节奏
 REBEL_FIRST_YEAR = 15             # 开国仓卒之岁民未困，不起义军
@@ -91,8 +92,7 @@ class RebellionMixin:
         self.rebel_last_rise_year = self.year
         self.bump_dim(DIM_MINLI, -2.0)
         self._append_rebel_event(
-            f"{region}饥民推{leader_name}为首，揭竿而起，旗号「{banner}」，"
-            f"{origin_note}，旬月间众至数万。",
+            fl.rebel_rise_text(region, leader_name, banner, origin_note),
             notable=True,
         )
 
@@ -128,10 +128,9 @@ class RebellionMixin:
             rebel.end_year = self.year
             self.bump_dim(DIM_MINLI, 1.0)
             self._append_rebel_event(
-                f"{rebel.region}贼{rebel.leader_name}势穷请降，诏赦其罪，"
-                f"散其众归农，一方遂安。",
-                notable=True,
-            )
+            fl.rebel_amnesty_text(rebel.region, rebel.leader_name),
+            notable=True,
+        )
             return
 
         # 坐大：民困则附者日众
@@ -166,8 +165,8 @@ class RebellionMixin:
                 rebel.status = REBEL_STATUS_COLLAPSED
                 rebel.end_year = self.year
                 self._append_rebel_event(
-                    f"{rebel.region}余贼食尽，党与星散，渠帅{rebel.leader_name}为乡人所缚献阙下。",
-                )
+            fl.rebel_scatter_text(rebel.region, rebel.leader_name),
+        )
 
     def _rebel_campaign(self, rebel):
         """会剿：官军与流寇的年度攻防（武备四维 + 边将之良莠）。"""
@@ -187,14 +186,13 @@ class RebellionMixin:
                 rebel.end_year = self.year
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 2.0)
                 self._append_rebel_event(
-                    f"官军穷追合击，{rebel.region}贼渠{rebel.leader_name}就擒伏诛，"
-                    f"余众溃散，捷闻，中外相庆。",
-                    notable=True,
-                )
+            fl.rebel_capture_text(rebel.region, rebel.leader_name),
+            notable=True,
+        )
             else:
                 self._append_rebel_event(
-                    f"官军进剿{rebel.region}，斩获甚众，贼势稍沮，而流劫如故。",
-                )
+            fl.rebel_push_text(rebel.region),
+        )
         else:
             rebel.strength = min(REBEL_STRENGTH_MAX, rebel.strength + 5.0)
             self.bump_dim(DIM_JUNBEI, -2.5)
@@ -203,10 +201,9 @@ class RebellionMixin:
             if general is not None:
                 general.merit -= 2
             self._append_rebel_event(
-                f"官军会剿{rebel.region}贼失利，丧师费饷，贼焰转炽，"
-                f"州县望风婴城自守。",
-                notable=True,
-            )
+            fl.rebel_lose_text(rebel.region),
+            notable=True,
+        )
 
     def _best_zongbing(self):
         """现任总兵中武略最著者（会剿之选）。"""
@@ -224,8 +221,7 @@ class RebellionMixin:
     def _rebel_breach_capital(self, rebel):
         """流贼破京：社稷倾覆（多样终局之一）。"""
         self._append_rebel_event(
-            f"贼渠{rebel.leader_name}长驱犯阙，京师陷，帝殉社稷，"
-            f"国祚遂终——史所谓「以流贼亡国」者。",
+            fl.rebel_breach_text(rebel.leader_name),
             notable=True,
         )
         self.dynasty_hp = 0.0
@@ -234,9 +230,7 @@ class RebellionMixin:
     # —— 纪事 ——
 
     def _append_rebel_event(self, text, notable=False):
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        time_str = self.era_time_now()
         entry = {
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """嫡长继承、代位、储君、兄终弟及与皇位继承人查找。"""
+from dynasty import flavor as fl
 
 
 class SuccessionMixin:
@@ -91,6 +92,27 @@ class SuccessionMixin:
         rightful.is_heir = True
         rightful.title = "太子"
         self.next_emperor_pid = rightful.id
+
+        # 册储纪事：储位易人（初立/更立/皇太孙）方纪，帝崩之年不书
+        prev_pid = getattr(self, "crown_prince_pid", None)
+        if rightful.id != prev_pid and self._crown_announce_ok():
+            is_sun = rightful.father_id != emp.id
+            self.record_person_event(
+                fl.crown_prince_text(
+                    rightful.name,
+                    "sun" if is_sun else "son",
+                    bool(getattr(rightful, "is_diborn", False)),
+                    first=(prev_pid is None),
+                ),
+                subject=rightful.name,
+                subject_role="皇太孙" if is_sun else "皇太子",
+            )
+        self.crown_prince_pid = rightful.id
+
+    def _crown_announce_ok(self):
+        """册储纪事门槛：国祚延续、君在位（崩年不书，免与新君纪事相犯）。"""
+        emp = self.get_person_by_id(self.current_emperor_pid) if self.current_emperor_pid else None
+        return bool(self.ongame and not self.emperor_die and emp and emp.is_alive)
 
     def find_collateral_successor(self, deceased):
         """

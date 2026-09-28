@@ -8,6 +8,7 @@ import math
 import random
 
 from dynasty.models import EunuchOfficial
+from dynasty import flavor as fl
 
 # 内臣职（司礼监为宦官最高机构，秉笔一二席界面统称「秉笔太监」）
 POST_ZHANGYIN = "掌印太监"
@@ -331,11 +332,13 @@ class EunuchMixin:
                 and random.random() < 0.15
             ):
                 zy.quanhuan = True
+                # 权宦之目：宫中自有称呼（「九千岁」「立皇帝」之流）
+                if not getattr(zy, "nickname", ""):
+                    zy.nickname = fl.roll_nickname_eunuch(quanhuan=True)
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 1.0)
                 self._append_eunuch_event(
-                    f"帝冲暗，批红之权尽归司礼监{zy.name}，"
-                    f"「相权转归之寺人」，外廷仰其鼻息。"
-                )
+            fl.quan_huan_text(zy.name),
+        )
             # 权宦与首辅相倾轧：朝政日非
             elif (
                 zy.quanhuan
@@ -345,15 +348,14 @@ class EunuchMixin:
             ):
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 0.5)
                 self._append_eunuch_event(
-                    f"首辅{self.get_shoufu().name}与司礼监{zy.name}相倾轧，"
-                    f"章奏数留中，朝政日非。"
-                )
+            fl.eunuch_strife_text(self.get_shoufu().name, zy.name),
+        )
             # 贤珰：帝勤政而掌印谨干，批红平允，政令无壅
             elif zy.ability >= 7 and self.hardworking >= 60 and random.random() < 0.05:
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
                 self._append_eunuch_event(
-                    f"司礼监{zy.name}谨恪辅政，批红平允，政令无所壅蔽。"
-                )
+            fl.xian_dang_text(zy.name),
+        )
 
         dc = self.get_eunuch_post_holder(POST_DONGCHANG)
         if dc is None or not dc.is_alive or dc.retired:
@@ -363,14 +365,14 @@ class EunuchMixin:
             self.dynasty_hp = min(100.0, self.dynasty_hp + 1.0)
             dc.merit += 2
             self._append_eunuch_event(
-                f"东厂太监{dc.name}缉获妖言谋逆于萌芽，宥不及无辜，中外安之。"
-            )
+            fl.dongchang_good_text(dc.name),
+        )
         elif (dc.ability <= 3 or (troubled_times and dc.ability <= 4)) and random.random() < 0.05:
             self.dynasty_hp = max(1.0, self.dynasty_hp - 1.0)
             dc.merit -= 2
             self._append_eunuch_event(
-                f"东厂太监{dc.name}遣逻卒四出，侦及闺门，官民惴惴莫敢言。"
-            )
+            fl.dongchang_bad_text(dc.name),
+        )
 
     # —— 去职 ——
 
@@ -445,10 +447,8 @@ class EunuchMixin:
         return terms
 
     def _append_eunuch_event(self, text):
-        """内廷纪事：结构与 event_happen() 一致，自动流入纪事表与国史提示词。"""
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        """内廷纪事：结构与 event_happen() 一致，自动流入纪事表。"""
+        time_str = self.era_time_now()
         self.event_happened.append({
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",

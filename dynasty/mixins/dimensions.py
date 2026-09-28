@@ -8,12 +8,17 @@
 """
 import math
 
+from dynasty import flavor as fl
+
 # 四维名（存取键，与 state.dims / 事件 dim_change 一致）
 DIM_MINLI = "民力"
 DIM_LIZHI = "吏治"
 DIM_JUNBEI = "军备"
 DIM_CAIFU = "财赋"
 DIM_NAMES = (DIM_MINLI, DIM_LIZHI, DIM_JUNBEI, DIM_CAIFU)
+
+# 大势补注文案（词随维走，归 flavor.DIM_HINT_TEXT；此处保留别名供既有导入）
+DIM_HINT_TEXT = fl.DIM_HINT_TEXT
 
 # 中平值与回归速率：无事之岁诸维缓缓回归中平
 DIM_BASE = 60.0
@@ -29,12 +34,6 @@ DIM_FORTUNE_FACTORS = {
 
 # 大势补注阈值：某维跌破此值则在「天下大势」句尾缀一笔
 DIM_HINT_LEVEL = 30.0
-DIM_HINT_TEXT = {
-    DIM_MINLI: "民力凋敝",
-    DIM_LIZHI: "吏治败坏",
-    DIM_JUNBEI: "武备废弛",
-    DIM_CAIFU: "国用匮乏",
-}
 
 # 深度崩坏（< 20）超线性惩罚：每低 1 点再 −0.02/年。
 # 民力凋敝至 4、军备废弛至 5 之局，四维合计可达约 −2/年——海内鼎沸，
@@ -99,6 +98,7 @@ class DimensionsMixin:
         self._dim_drift_junbei()
 
         self._append_dim_hint()
+        self.dims_prev = dict(self.dims)
 
     def _dim_drift_lizhi(self):
         """吏治：贤臣在位则肃，庸吏蠹政则弛；朋党交攻，朝纲为之不振。"""

@@ -2,11 +2,39 @@
 """皇帝年岁与驾崩、庙号谥号史评、年号纪年、新君登基。"""
 import math
 import random
+from dynasty import flavor as fl
 from dynasty.models import Person, roll_ability, roll_death_age
 
 
 class EmperorMixin:
     """皇帝年岁与驾崩、庙号谥号史评、年号纪年、新君登基。"""
+
+    # 危局求言诏之槛：国运低至此而未下诏者，诏求直言（一帝至多一诏）
+    QIUYAN_HP_LEVEL = 35.0
+
+    # 性习之笔：宫中岁时之事（纯风味，不动国运；每年至多一笺）
+    TRAIT_EVENT_POOL = {
+        "好神仙": (0.05, [
+            "帝于禁中建醮，斋居累月，不御正殿。",
+            "方士献丹方，帝试服之，觉燥热，太医谏止。",
+        ]),
+        "喜营造": (0.04, [
+            "诏缮西苑亭馆，奇石珍禽列于苑中，糜费甚众。",
+        ]),
+        "精骑射": (0.04, [
+            "帝亲御弓矢，校猎于近郊，赐从官帛有差。",
+            "帝大阅京营于教场，甲仗鲜明，士马精整。",
+        ]),
+        "工诗善书": (0.03, [
+            "帝御制诗文，颁赐馆阁诸臣，竞相传写。",
+        ]),
+        "恭俭": (0.03, [
+            "帝减膳撤乐，罢岁例采办，宫中用度十减五六。",
+        ]),
+        "猜忌": (0.03, [
+            "帝以小过谴左右，杖内侍于廷，宫中惴惴不敢言。",
+        ]),
+    }
 
     def start_new_emperor_nianhao_history(self):
         self.current_emperor_nianhao_history = [{
@@ -48,8 +76,16 @@ class EmperorMixin:
             parts.append(f"{label}{years}年")
         return "、".join(parts)
 
+    def emperor_traits(self):
+        """今上性习标签列表（机制轻挂钩取用：矿税/怠政/营建名等）。"""
+        pid = getattr(self, "current_emperor_pid", None)
+        emp = self.get_person_by_id(pid) if pid else None
+        return list(getattr(emp, "traits", None) or []) if emp else []
+
     def gamemin_emperor(self):
         if self.dynasty_hp > 0:
+            # 危局求言诏：先于岁序之动（见 _qiuyan_check）
+            self._qiuyan_check()
             if self.emperor_hp > 0:
                 self.emperor_age += 1
                 self.jinian += 1
@@ -63,6 +99,8 @@ class EmperorMixin:
 
                 # 帝德消长：幼帝教育（亲政结算）与怠政堕落
                 self._emperor_growth_and_decadence()
+                # 性习之笔：宫中岁时之事（纯风味）
+                self._emperor_trait_events()
 
             if self.emperor_hp <= 0:
                 # Mark person as dead
@@ -77,6 +115,29 @@ class EmperorMixin:
                     if emp_person:
                         emp_person.shihao = self.shihao
                         emp_person.miaohao = self.miaohao
+
+                    # 山陵营建之费：崩则营陵（国亡之崩不在此支，无此费）
+                    self.treasury = max(0.0, getattr(self, "treasury", 0.0) - 20.0)
+
+                    # 帝崩纪事与「史臣曰」：编年骨架至此不再缺页
+                    # （亡国破京另有终笔，不于此重复）
+                    self.event_happened.append({
+                        "time": self.era_time_now(),
+                        "emperor": self.emperor_zunhao or self.emperor or "",
+                        "emperor_id": self.emperor_id,
+                        "event": fl.emperor_death_text(
+                            self.emperor_age, self.miaohao, self.shihao,
+                            ling=getattr(self, "_current_ling", ""),
+                        ),
+                    })
+                    shichen = getattr(self, "_last_shichen", "")
+                    if shichen:
+                        self.event_happened.append({
+                            "time": self.era_time_now(),
+                            "emperor": self.emperor_zunhao or self.emperor or "",
+                            "emperor_id": self.emperor_id,
+                            "event": shichen,
+                        })
 
                     self.emperor_die = True
                     self.gamemin_emperor_change()
@@ -119,7 +180,7 @@ class EmperorMixin:
 
     def _settle_emperor_education(self):
         """亲政结算：帝师（翰林出身的掌院学士/詹事）贤则圣学缉熙，
-        师儒寂寥而宫闱用事则暗弱如故。"""
+        师儒寂寥而宫闱用事则暗弱如故。性习「好学」者进益更笃。"""
         self.education_done = True
         tutor = self._pick_emperor_tutor()
         regency = self.harem_regency_active() if hasattr(self, "harem_regency_active") else False
@@ -136,11 +197,13 @@ class EmperorMixin:
         else:
             delta = 0
             note = "师儒之臣无所表见，圣学平平"
+        if "好学" in self.emperor_traits() and delta >= 0:
+            delta = min(delta + 1, 2)
         if delta:
             self._adjust_emperor_ability(delta)
         tutor_txt = f"，{note}" if delta or tutor is not None else ""
         self.event_happened.append({
-            "time": self.d_time or (self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")),
+            "time": self.era_time_now(),
             "emperor": self.emperor_zunhao or self.emperor or "",
             "emperor_id": self.emperor_id,
             "event": f"帝冠礼亲政，始揽万机{tutor_txt}。",
@@ -159,10 +222,14 @@ class EmperorMixin:
         return max(candidates, key=lambda m: m.ability)
 
     def _emperor_decadence_check(self):
-        """怠政堕落：声色高位相寻，则倦于政、深居禁中；勤政复起则稍振。"""
-        if self.amuse >= 70:
+        """怠政堕落：声色高位相寻，则倦于政、深居禁中；勤政复起则稍振。
+
+        性习「耽于逸乐」者视同声色更进一等（阈值下移十格）。
+        """
+        eff_amuse = self.amuse + (10 if "耽于逸乐" in self.emperor_traits() else 0)
+        if eff_amuse >= 70:
             self.reclusion_years = getattr(self, "reclusion_years", 0) + 1
-        elif self.amuse <= 50:
+        elif eff_amuse <= 50:
             self.reclusion_years = max(0, getattr(self, "reclusion_years", 0) - 1)
             self.emperor_reclusive = False
         if self.reclusion_years >= 5:
@@ -170,11 +237,51 @@ class EmperorMixin:
             if random.random() < 0.20:
                 self._adjust_emperor_ability(-1)
                 self.event_happened.append({
-                    "time": self.d_time or (self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")),
+                    "time": self.era_time_now(),
                     "emperor": self.emperor_zunhao or self.emperor or "",
                     "emperor_id": self.emperor_id,
                     "event": "帝倦于政，深居禁中，章奏多留中不下，左右近习用事。",
                 })
+
+    def _emperor_trait_events(self):
+        """性习之笔：性习所至，宫中岁时之事（纯风味，不动国运；
+        每年至多一笺，免与编年正笔相乱）。"""
+        traits = self.emperor_traits()
+        for t in traits:
+            entry = self.TRAIT_EVENT_POOL.get(t)
+            if not entry:
+                continue
+            chance, texts = entry
+            if random.random() < chance:
+                self._append_emperor_event(random.choice(texts))
+                return
+
+    def _qiuyan_check(self):
+        """求言诏：国运濒危（QIUYAN_HP_LEVEL 之下）而本帝未下诏者，
+        下诏求直言（一帝至多一诏；言路既开，人情稍安）。"""
+        if self.dynasty_die or self.dynasty_hp > self.QIUYAN_HP_LEVEL:
+            return
+        if getattr(self, "_qiuyan_emperor_id", None) == self.emperor_id:
+            return
+        self._qiuyan_emperor_id = self.emperor_id
+        self.dynasty_hp = min(100.0, self.dynasty_hp + 1.0)
+        self._append_emperor_event(fl.qiuyan_edict_text())
+
+    def _append_emperor_event(self, text):
+        """宫中纪事：结构与帝崩纪事一致，流入纪事表。"""
+        self.event_happened.append({
+            "time": self.era_time_now(),
+            "emperor": self.emperor_zunhao or self.emperor or "",
+            "emperor_id": self.emperor_id,
+            "event": text,
+        })
+
+    def _assign_mausoleum(self):
+        """营建山陵：择未用陵名赐之（一朝不重）；亡国之君无所葬。"""
+        if self.dynasty_die:
+            return ""
+        used = {row.get("ling") for row in (self.listjson or []) if row.get("ling")}
+        return fl.assign_mausoleum(used)
 
     def _adjust_emperor_ability(self, delta):
         """调整今上治国手腕（1–9），并同步回 Person 档案。"""
@@ -591,6 +698,10 @@ class EmperorMixin:
         self.track_reign_dynasty_fortune()
         eval_result = self.evaluate_reign_merit()
         self._last_reign_merit = eval_result
+        # 「史臣曰」在位总评：崩纪与实录存其原文（一次成文，不重掷异词）
+        self._last_shichen = fl.shichen_yu_reign(eval_result)
+        # 山陵：谥庙既定，营陵赐名（亡国之岁无所葬）
+        self._current_ling = self._assign_mausoleum()
 
         self._assign_miaohao_from_merit(eval_result)
         self._assign_shihao_from_merit(eval_result)
@@ -600,6 +711,7 @@ class EmperorMixin:
         nianhao_history = [dict(item) for item in self.current_emperor_nianhao_history if item.get("years", 0) > 0]
         total_reign_years = sum(item["years"] for item in nianhao_history)
         merit_info = getattr(self, "_last_reign_merit", None) or {}
+        emp_person = self.get_person_by_id(self.current_emperor_pid)
         self.listjson.append({
             "id": self.emperor_id,
             "pid": self.current_emperor_pid,
@@ -618,8 +730,13 @@ class EmperorMixin:
             "dynasty_hp_end": merit_info.get("end"),
             "dynasty_hp_peak": merit_info.get("peak"),
             "dynasty_hp_trough": merit_info.get("trough"),
-            # 皇后（册后见 harem.py；国史提示词「帝系本纪」取用）
+            # 皇后（册后见 harem.py；帝系表取用）
             "empress": self.emperor_empress.get(self.emperor_id, ""),
+            # 性习（登基掷定，见 Person.traits）、葬陵与「史臣曰」原文
+            # （ling=None 专记亡国之君：崩后未及营陵）
+            "traits": list(getattr(emp_person, "traits", None) or []) if emp_person else [],
+            "ling": getattr(self, "_current_ling", "") or (None if self.dynasty_die else ""),
+            "shichen": getattr(self, "_last_shichen", ""),
         })
 
     def gamemin_emperor_change(self):
@@ -630,12 +747,14 @@ class EmperorMixin:
         if self.dynasty_hp <= 0:
             self.dynasty_hp = 1
         self.jinian = 1
+        prev_emperor_pid = self.current_emperor_pid
 
         # Inherit from the chosen successor, or generate a new ruler if none exists
         if self.next_emperor_pid:
             succ = self.get_person_by_id(self.next_emperor_pid)
         else:
             succ = None
+        was_crown = bool(succ is not None and succ.title == "太子")
 
         if succ:
             # 新君对话框可能已改名：以 self.emperor 为准并回写人物，避免被旧名覆盖
@@ -682,13 +801,57 @@ class EmperorMixin:
         if succ:
             succ.zunhao = self.emperor_zunhao
 
+        # 即位纪事：继统名分与建元取义（柩前即位纪于崩年，明年改元）
+        self._record_accession(prev_emperor_pid, was_crown)
+
         # 帝德开局：冲年践祚者待亲政教育，怠政计数清零
         self.minor_accession = self.emperor_age < 14
         self.education_done = not self.minor_accession
         self.reclusion_years = 0
         self.emperor_reclusive = False
+        # 求言诏随帝而新（一帝一诏）
+        self._qiuyan_emperor_id = None
+
+        # 性习：登基掷定一至二条（旧档在位者缺者不补掷，见 persistence 默认表）
+        if succ is not None and not getattr(succ, "traits", None):
+            succ.traits = fl.roll_emperor_traits()
 
         self.reset_reign_fortune_tracking()
+
+    def _record_accession(self, prev_pid, was_crown):
+        """即位纪事：按继统名分成文（储承/皇子/弟及/代位/旁支）+ 建元取义。
+
+        关系自人物档案推断：succ.father 即大行皇帝者为皇子（曾立储者
+        称太子践祚）；同父者为兄终弟及；父在大行皇帝诸子之列者为
+        代位皇孙；余皆旁支入继。遗腹子承统另有纪事，不于此重复。
+        """
+        succ = self.get_person_by_id(self.current_emperor_pid)
+        prev = self.get_person_by_id(prev_pid) if prev_pid else None
+        if succ is None:
+            return
+        if prev is not None and succ.father_id == prev.id:
+            rel = "crown" if was_crown else "son"
+        elif (
+            prev is not None and succ.father_id is not None
+            and succ.father_id == prev.father_id
+        ):
+            rel = "brother"
+        elif (
+            prev is not None and succ.father_id is not None
+            and succ.father_id in prev.children
+        ):
+            rel = "grandson"
+        else:
+            rel = "collateral"
+        text = fl.accession_text(
+            succ.name, self.yearNumber, rel, self.emperor_age, is_crown=was_crown
+        )
+        self.event_happened.append({
+            "time": self.era_time_now(),
+            "emperor": self.emperor_zunhao or self.emperor or "",
+            "emperor_id": self.emperor_id,
+            "event": text,
+        })
 
     def spawn_posthumous_heir(self, deceased):
         """帝崩无嗣、宗室无男丁时，遗腹子承统（天不绝嗣）。

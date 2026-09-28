@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """宗室人物查询、衰老死亡、婚育、过继、封国汇总与宗室政治。"""
 import random
+from dynasty import flavor as fl
 from dynasty.models import Person, FEMALE_RANK_LABEL
 
 
@@ -43,6 +44,7 @@ class FamilyMixin:
         self.people_by_id = {p.id: p for p in self.people}
 
     def gamemin_family_aging_death(self):
+        dead_princes = []
         for p in self.people:
             if p.is_alive and p.id != self.current_emperor_pid:
                 p.age += 1
@@ -50,6 +52,21 @@ class FamilyMixin:
                 if p.hp <= 0:
                     p.is_alive = False
                     p.death_year = self.year
+                    # 皇子夭折纪事：未之国之幼子（太子薨另有纪，之国后为宗室不书）
+                    if (
+                        p.gender == "M"
+                        and p.father_id == self.current_emperor_pid
+                        and p.age < 12
+                        and not p.has_title
+                        and p.title != "太子"
+                    ):
+                        dead_princes.append(p)
+        for p in dead_princes:
+            self.record_person_event(
+                fl.prince_death_text(p.name, p.age),
+                subject=p.name,
+                subject_role="皇子",
+            )
 
     def get_descendants(self, pid):
         descendants = []
@@ -155,71 +172,6 @@ class FamilyMixin:
             if child and child.gender == "M":
                 names.append(child.name)
         return "、".join(names) if names else "无"
-
-    def _ancestor_chain(self, person):
-        """自本人上溯至始祖的父系 id 链：[本人, 父, 祖, …]。"""
-        chain = []
-        cur = person
-        seen = set()
-        while cur is not None and cur.id not in seen:
-            chain.append(cur.id)
-            seen.add(cur.id)
-            if cur.father_id is None:
-                break
-            cur = self.get_person_by_id(cur.father_id)
-        return chain
-
-    def describe_kinship(self, subject, reference):
-        """描述 subject 相对 reference 的父系亲属称谓（如“子”“弟”“侄”）。
-
-        用于国史行文中说明新君与上一代皇帝的关系；无法上溯时归为旁支入继。
-        """
-        if subject is None or reference is None:
-            return "关系不详"
-        if subject.id == reference.id:
-            return "本人"
-
-        # 过继：以嗣父关系优先表述
-        if getattr(subject, "adopted_from", None) == reference.id:
-            return "嗣子（过继）"
-
-        sub_chain = self._ancestor_chain(subject)
-        ref_chain = self._ancestor_chain(reference)
-        ref_index = {pid: i for i, pid in enumerate(ref_chain)}
-
-        # 寻找最近共同祖先，记录两侧到共祖的代距
-        lca = None
-        d_sub = d_ref = None
-        for i, pid in enumerate(sub_chain):
-            if pid in ref_index:
-                lca = pid
-                d_sub = i
-                d_ref = ref_index[pid]
-                break
-
-        if lca is None:
-            # 无共同父系祖先：旁支 / 外藩入继
-            return "旁支入继"
-
-        elder_younger = ""
-        if subject.birth_year != reference.birth_year:
-            elder_younger = "兄" if subject.birth_year < reference.birth_year else "弟"
-
-        if d_ref == 0:
-            # reference 是 subject 的直系尊长
-            return {1: "子", 2: "孙", 3: "曾孙", 4: "玄孙"}.get(d_sub, f"{d_sub}世孙")
-        if d_sub == 0:
-            # subject 是 reference 的直系尊长
-            return {1: "父", 2: "祖父", 3: "曾祖父"}.get(d_ref, f"{d_ref}世祖")
-        if d_sub == 1 and d_ref == 1:
-            return f"{elder_younger or '兄弟'}"
-        if d_sub == 2 and d_ref == 1:
-            return "侄"
-        if d_sub == 1 and d_ref == 2:
-            return "叔伯"
-        if d_sub == 2 and d_ref == 2:
-            return f"堂{elder_younger or '兄弟'}"
-        return "同宗"
 
     def is_important_person(self, person):
         """展示/保留：在世者、现任帝储、曾为帝（庙号）、现任有爵者。
@@ -347,6 +299,17 @@ class FamilyMixin:
             mother, diborn = self._pick_child_mother()
             child.mother_name = mother
             child.is_diborn = diborn
+            if gender == "M":
+                # 皇子诞生纪事：嫡庶与生母有据，首子尤书
+                living_sons_before = sum(
+                    1 for cid in father.children
+                    if (s := self.get_person_by_id(cid)) and s.gender == "M"
+                )
+                self.record_person_event(
+                    fl.prince_birth_text(child.name, mother, diborn, living_sons_before == 0),
+                    subject=child.name,
+                    subject_role="皇子",
+                )
 
         self._register_person(child)
         father.children.append(child.id)
@@ -355,7 +318,8 @@ class FamilyMixin:
     def _pick_child_mother(self):
         """帝系子女生母：皇后所出为嫡（约半），诸妃次之，媵妾无名。
 
-        返回 (生母名, 是否嫡出)。
+        返回 (生母名, 是否嫡出)。妃所出者加宠其母，宠极则进位
+        （母以子贵，见 harem._harem_mother_boost）。
         """
         empress = getattr(self, "empress_name", "") or ""
         consorts = getattr(self, "consort_names", None) or []
@@ -363,7 +327,9 @@ class FamilyMixin:
         if empress and r < 0.50:
             return empress, True
         if consorts and r < 0.85:
-            return random.choice(consorts), False
+            mother = random.choice(consorts)
+            self._harem_mother_boost(mother)
+            return mother, False
         return "", False
 
     def child_rank_for(self, father, existing_son_count):

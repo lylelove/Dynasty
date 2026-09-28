@@ -9,6 +9,7 @@ from dynasty.mixins.court import (
     EXIT_DEATH_LIKE, EXIT_LABELS, EXIT_NO_SHIHAO,
     MINISTER_SHIHAO_COMMON, MINISTER_SHIHAO_MODEST, MINISTER_SHIHAO_TOP,
 )
+from dynasty import flavor as fl
 
 # 官职：总督例兼都御史衔，巡抚总一省钱谷刑名，藩司掌民政，臬司掌刑名；
 # 京府置尹，列郡置知府（最低层级止于府，直隶州与州县从略）
@@ -529,8 +530,8 @@ class LocalGovMixin:
                 if post in (POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI, POST_FUYIN):
                     shi = f"，谥{o.shihao}" if o.shihao else ""
                     self._append_local_event(
-                        f"{local_post_display(region, post, seat)}{o.name}卒于任，吏民巷哭{shi}。"
-                    )
+            fl.local_official_die_text(local_post_display(region, post, seat), o.name, shi),
+        )
                 continue
             if o.age >= LOCAL_RETIRE_AGE:
                 chance = 0.10 + 0.05 * (o.age - LOCAL_RETIRE_AGE)
@@ -539,8 +540,8 @@ class LocalGovMixin:
                     self._remove_local_official(o, key, reason)
                     if post in (POST_ZONGDU, POST_XUNFU, POST_FUYIN):
                         self._append_local_event(
-                            f"{local_post_display(region, post, seat)}{o.name}上疏乞骸骨，帝优诏许之。"
-                        )
+            fl.local_official_retire_text(local_post_display(region, post, seat), o.name),
+        )
                     continue
             # 中途：丁忧、病免、劾罢、罢黜
             if random.random() < 0.03:
@@ -842,6 +843,9 @@ class LocalGovMixin:
             if integrity <= 3 and random.random() < chance:
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
                 o.merit -= 2
+                # 贪墨之讥：民间自有公论（「钱痨」「某剥皮」之流）
+                if not getattr(o, "nickname", "") and random.random() < 0.5:
+                    o.nickname = fl.tanguan_nickname(self.infer_surname_from_name(o.name))
                 if post in (POST_ZHIFU, POST_FUYIN):
                     self.record_person_event(
                         f"御史巡按{region}，发{post_with_seat(post, seat)}{o.name}贪墨案，"
@@ -858,6 +862,9 @@ class LocalGovMixin:
             elif o.ability >= 7 and integrity >= 4 and tenure >= 3 and random.random() < chance * 1.25:
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 1.5)
                 o.merit += 2
+                # 清官之目：百姓奉以「青天」之号（立德政碑者十之四五）
+                if not getattr(o, "nickname", "") and random.random() < 0.45:
+                    o.nickname = fl.qingguan_nickname(self.infer_surname_from_name(o.name))
                 if post in (POST_ZHIFU, POST_FUYIN):
                     self.record_person_event(
                         f"{seat}境内大治，百姓为{o.post}{o.name}立德政碑。",
@@ -875,15 +882,8 @@ class LocalGovMixin:
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 2)
                 o.merit -= 1
                 self._append_local_event(
-                    f"{region}民变，乱民焚州破县，巡抚{o.name}调度无方。"
-                )
-            elif (post == POST_XUNFU and self.dynasty_hp < 30
-                    and o.ability <= 4 and random.random() < 0.05):
-                self.dynasty_hp = max(1.0, self.dynasty_hp - 2)
-                o.merit -= 1
-                self._append_local_event(
-                    f"{region}民变，乱民焚州破县，巡抚{o.name}调度无方。"
-                )
+            fl.local_minbian_text(region, o.name),
+        )
 
     # —— 身后谥号 ——
 
@@ -963,14 +963,16 @@ class LocalGovMixin:
                 self._grant_local_official_shihao(o)
         else:
             o.retired = True
+            # 致仕/病免：归里林下，或自取别号（与朝臣同风）
+            if exit_reason in ("致仕", "病免") and not getattr(o, "hao", "") \
+                    and random.random() < 0.4:
+                o.hao = fl.roll_hao()
         if event_text:
             self._append_local_event(event_text)
 
     def _append_local_event(self, text):
-        """地方纪事：结构同 event_happen()，自动流入纪事表与国史提示词。"""
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        """地方纪事：结构同 event_happen()，自动流入纪事表。"""
+        time_str = self.era_time_now()
         self.event_happened.append({
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",

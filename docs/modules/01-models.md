@@ -130,3 +130,16 @@ Person  ←  family 创建/查询/婚育
   `reckless_count`（愚王不法累计）。
 - `Minister` / `LocalOfficial` 新字段：`ambition`（野心 1–9，权臣之资）、
   `integrity`（清望 1–9，贪墨之防/谥号之衡）。跨系统转任随人转移。
+
+## V1.90 四期增补：性习、表字别号与铁券字段
+
+- `Person.traits`：皇帝性习（`flavor.roll_emperor_traits` 登基掷一至二条，
+  见 [10-emperor.md](./10-emperor.md)）。
+- `Minister` / `LocalOfficial`：`zi`（表字，入仕授）、`hao`（别号，
+  致仕/病免/终养者 40% 自号）、`LocalOfficial.nickname`（清官青天之目/
+  贪墨之讥，见 [27-flavor.md](./27-flavor.md)）。
+- `Minister.zi` / `hao` 同上；`Minister.nickname` 已有（权臣庸相之目）。
+- `MilitaryOfficial`：`zi`、`nickname`（名将之目/败军之讥）、
+  `tiequan`（丹书铁券免死之数，0=无券，见 [28-nobility.md](./28-nobility.md)）。
+- `EunuchOfficial.nickname`（权宦之目：「九千岁」「立皇帝」）。
+- `Scholar.zi`（及第题名，字以行世）。

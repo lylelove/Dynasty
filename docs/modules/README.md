@@ -13,6 +13,7 @@ Dynasty/
 │   ├── __init__.py         # 对外导出 DynastyApp / Person
 │   ├── models.py           # 数据模型 Person、roll_ability
 │   ├── resources.py        # 姓名/爵位/庙谥等静态资源
+│   ├── flavor.py           # 风味词库（干支/年号释义/槽位/变体池/史笔/性习绰号/谥法陵名/策问诏敕）
 │   ├── state.py            # 一局游戏运行时状态
 │   ├── styles.py           # 古风 QSS 主题
 │   ├── app.py              # 主窗口 UI + 年度循环编排
@@ -26,10 +27,12 @@ Dynasty/
 │       ├── court.py        # 朝廷（内阁+六部+九卿）自动演化
 │       ├── local_gov.py    # 地方官（两京一十三省）自动演化
 │       ├── military.py     # 武官（都督府/九边总兵/锦衣卫）自动演化
+│       ├── nobility.py     # 功臣封爵（公侯伯：授晋/追封/削夺/世袭）
 │       ├── eunuch.py       # 内臣（司礼监/东厂）自动演化
 │       ├── career.py       # 仕途履历与结衔（初等官职/考满升转/全衔）
 │       ├── exam.py         # 科举（取士/恩科/科场案/进士释褐）
 │       ├── party.py        # 朋党（党争/同年网络/京察/阉党）
+│       ├── omen.py        # 天人感应（灾异/祥瑞/谶谣）
 │       ├── dimensions.py   # 国势四维（民力/吏治/军备/财赋）
 │       ├── finance.py      # 财赋（国库度支/宗禄军饷/矿监税使）
 │       ├── rebellion.py    # 流寇（蜂起/会剿/受抚/破京）
@@ -77,7 +80,7 @@ main.py
 | 1 | `year += 1` | app | 推进游戏年 |
 | 2 | `event_happen` | events | 随机事件（**条件化加权**，记尊号），改国祚/天寿/四维，可能改元 |
 | 3 | `gamemin_family_aging_death` | family | 宗室（非今上）衰老、死亡 |
-| 4 | `gamemin_emperor` | emperor | 皇帝年龄/天寿与**帝德**（教育/堕落）；驾崩则庙谥与**自动登基** |
+| 4 | `gamemin_emperor` | emperor | 皇帝年龄/天寿与**帝德**（教育/堕落）与**性习**（性习之笔、危局求言诏）；驾崩则庙谥、山陵与**自动登基** |
 | 5 | `gamemin_dynasty` | dynasty_logic | 国祚结算（含四维牵动）；归零则**多样终局** `_dynasty_collapse` |
 | 6 | `gamemin_family_marriage_birth` | family | 婚配与生育 |
 | 7 | `update_crown_prince` | succession | 嫡长/代位 → 太子与世子 |
@@ -86,16 +89,17 @@ main.py
 | 10 | `gamemin_court` | court | 朝廷演化：致仕/卒、递补拜相、起复、权臣 |
 | 11 | `gamemin_exam` | exam | 科举演化：到科开科（**及第即授初职**）、恩科/科场案、候铨池老化、考满升转 |
 | 12 | `gamemin_local_gov` | local_gov | 地方演化：致仕/卒、考绩、候擢池、知府升巡抚 |
-| 13 | `gamemin_military` | military | 武备演化：边警战事、总兵升都督、降用 |
+| 13 | `gamemin_military` | military | 武备演化：边警战事、总兵升都督、降用、**功臣封爵**（开国大封/边功即封/岁考递晋/追封/削爵/世袭，见 nobility） |
 | 14 | `gamemin_eunuch` | eunuch | 内臣演化：掌印/秉笔/东厂、权宦之祸 |
-| 15 | `gamemin_harem` | harem | 后妃外戚：册后、太后摄政、外戚消长 |
+| 15 | `gamemin_harem` | harem | 后妃外戚：册后、太后摄政、妃嫔宠衰（位号/晋位/妒争）、外戚消长 |
 | 16 | `gamemin_finance` | finance | 财赋：岁入岁出、亏空连锁、矿监税使；折算财赋维 |
 | 17 | `gamemin_rebellion` | rebellion | 流寇：蜂起、坐大、会剿、受抚、破京（民变终局） |
 | 18 | `gamemin_foreign` | foreign | 外患：草原消长、入寇攻防、倭警、朝贡（边衅终局） |
-| 19 | `prune_unimportant_people` | family | 清理不重要人物 |
-| 20 | `dynasty_function_st` | dynasty_logic | 天下大势文案 |
-| 21 | `gamemin_dimensions` | dimensions | 国势四维漂移与大势补注（殿后总扎） |
-| 22 | `update_ui` | app | 刷新全部界面 |
+| 19 | `gamemin_omen` | omen | 天人感应：灾异/祥瑞（或牵国运四维）、谶谣；大凶置「天变」旗标 |
+| 20 | `prune_unimportant_people` | family | 清理不重要人物 |
+| 21 | `dynasty_function_st` | dynasty_logic | 天下大势文案 |
+| 22 | `gamemin_dimensions` | dimensions | 国势四维漂移与大势补注（殿后总扎） |
+| 23 | `update_ui` | app | 刷新全部界面 |
 
 主界面仅「自动运行」推进年份（无「继续」按钮）；换代无弹窗。
 
@@ -115,7 +119,6 @@ main.py
 | [10-emperor.md](./10-emperor.md) | `mixins/emperor.py` | 皇帝与登基 |
 | [11-dynasty-logic.md](./11-dynasty-logic.md) | `mixins/dynasty_logic.py` | 国祚与开局/重开 |
 | [12-app.md](./12-app.md) | `dynasty/app.py` | 主窗口与 UI |
-| [13-history-prompt.md](./13-history-prompt.md) | `mixins/history_prompt.py` | AI 国史提示词生成 |
 | [14-court.md](./14-court.md) | `mixins/court.py` | 朝廷（内阁+六部+九卿）自动演化 |
 | [15-local-gov.md](./15-local-gov.md) | `mixins/local_gov.py` | 地方官（两京一十三省：总督/巡抚/藩臬/府尹/知府）自动演化 |
 | [16-military.md](./16-military.md) | `mixins/military.py` | 武官（都督府/九边总兵/都司/锦衣卫）自动演化 |
@@ -126,9 +129,11 @@ main.py
 | [21-finance.md](./21-finance.md) | `mixins/finance.py` | 财赋（国库度支/亏空连锁/矿监税使） |
 | [22-rebellion.md](./22-rebellion.md) | `mixins/rebellion.py` | 流寇（蜂起/会剿/受抚/破京终局） |
 | [23-foreign.md](./23-foreign.md) | `mixins/foreign.py` | 外患（草原一统/入寇/倭警/朝贡/边衅终局） |
-| [24-harem.md](./24-harem.md) | `mixins/harem.py` | 后妃外戚（册后/太后摄政/外戚之祸） |
+| [24-harem.md](./24-harem.md) | `mixins/harem.py` | 后妃外戚（册后/太后摄政/妃嫔位号宠衰/外戚之祸） |
 | [25-persistence.md](./25-persistence.md) | `mixins/persistence.py` | 存档读档（JSON 快照）与自动运行倍速 |
 | [26-career.md](./26-career.md) | `mixins/career.py` | 仕途履历与结衔（初等官职/考满升转/文散阶勋官全衔） |
+| [28-nobility.md](./28-nobility.md) | `mixins/nobility.py` | 功臣封爵（公侯伯：开国大封/边功即封/岁考递晋/追封/削爵/世袭承袭） |
+| [29-map-chart.md](./29-map-chart.md) | `dynasty/map_chart.py` | 舆图（两京一十三省形势示意：流寇/灾异/虏警/倭警，悬停见近事） |
 
 ## 入口与兼容
 
@@ -149,6 +154,7 @@ main.py
 | 朝廷官职 / 权臣 / 朝臣谥号 | `mixins/court.py` 顶部常量与 `gamemin_court` |
 | 地方官职 / 考绩 / 民情事件 | `mixins/local_gov.py` 顶部常量与 `gamemin_local_gov` |
 | 武官官职 / 边警 / 武臣谥号 | `mixins/military.py` 顶部常量与 `gamemin_military` |
+| 功臣封爵门槛 / 爵禄 / 封号池 | `mixins/nobility.py` 顶部常量与 `_military_jue_check` |
 | 科举节奏 / 取士规模 / 恩科概率 | `mixins/exam.py` 顶部常量与 `gamemin_exam` |
 | 初等官职目录 / 升转链 / 散阶勋官 / 全衔 | `mixins/career.py` 顶部数据表与 `CareerMixin` |
 | 四维漂移与国运牵动系数 | `mixins/dimensions.py` 顶部常量 |
@@ -160,4 +166,5 @@ main.py
 | 存档兼容性 | `mixins/persistence.py` → `SAVE_VERSION`（v1 旧档自动补默认值迁移） |
 | 批量模拟（调参回归） | `tools/batch_sim.py` → `--games/--seed/--csv` |
 | 界面布局 / 新 Tab | `app.py` → `setup_main_game_screen` |
-| 主题颜色 | `styles.py` → `apply_stylesheet` |
+| 主题颜色 | `styles.py` → `apply_stylesheet`（国势随色改 `THEME_BANDS` 四档） |
+| 舆图省色 / 警讯口径 | `dynasty/map_chart.py` → `PROVINCE_GRID`/`collect_signals` |

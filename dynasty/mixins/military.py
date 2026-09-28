@@ -6,6 +6,7 @@ import math
 import random
 
 from dynasty.models import MilitaryOfficial
+from dynasty import flavor as fl
 from dynasty.mixins.court import (
     EXIT_DEATH_LIKE, EXIT_LABELS, EXIT_NO_SHIHAO,
 )
@@ -307,9 +308,10 @@ class MilitaryMixin:
 
     def gamemin_military(self):
         """每年：老病去职 → 考绩升黜 → 边警战事 → 林下终老 → 递补 → 军功 →
-        三孤加衔。
+        功臣封爵 → 三孤加衔。
 
         边警先于递补：战殁腾出的总兵之位当年即补，不虚镇逾年。
+        军功既纪而后论爵，爵崇而后加衔（封爵见 mixins/nobility.py）。
         """
         if not self.military_posts:
             return
@@ -319,6 +321,7 @@ class MilitaryMixin:
         self._military_offstage_deaths()
         self._military_fill_vacancies()
         self._military_merit()
+        self._military_jue_check()
         self._military_honorifics_check()
 
     def _military_honorifics_check(self):
@@ -340,8 +343,9 @@ class MilitaryMixin:
                 f"勋劳茂著，加{w.jiaxian}衔。"
             )
 
-    def _grant_military_posthumous(self, w):
-        """武臣卒后赠官（三孤视勋劳；罪废不赠）。"""
+    def _grant_military_posthumous(self, w, fallen_in_battle=False):
+        """武臣卒后赠官（三孤视勋劳；罪废不赠），并及身后追封（见 nobility.py）。"""
+        self._military_jue_posthumous(w, fallen_in_battle=fallen_in_battle)
         if getattr(w, "zengguan", "") or getattr(w, "disgraced", False):
             return
         if w.post == POST_ZUODUDU and w.ability >= 8 and w.merit >= 3:
@@ -358,13 +362,17 @@ class MilitaryMixin:
             w.is_alive = False
             w.death_year = self.year
             w.retired = True
-            self._grant_military_posthumous(w)
+            # 谥先于赠官追封：身后封爵闭账录谥（见 nobility._close_jue_record）
             if exit_reason not in MILITARY_EXIT_NO_SHIHAO:
                 self._grant_military_shihao(w, fallen_in_battle=fallen_in_battle)
+            self._grant_military_posthumous(w, fallen_in_battle=fallen_in_battle)
+            # 身后之分野：罪死夺爵、世爵子承、流爵爵除（见 nobility.py）
+            self._military_jue_on_death(w, exit_reason)
         else:
             w.retired = True
             if exit_reason in ("罢", "劾罢", "削职", "降", "谪贬"):
                 w.disgraced = True
+                self._military_jue_strip(w)
         if event_text:
             self._append_military_event(event_text)
 
@@ -649,6 +657,8 @@ class MilitaryMixin:
                 w.death_year = self.year
                 if not getattr(w, "disgraced", False) or random.random() >= 0.6:
                     self._grant_military_shihao(w)
+                # 闲住而卒之世爵（袭爵者多冠带闲住）仍由子承袭
+                self._military_jue_on_death(w, "卒")
 
     def _military_fill_vacancies(self):
         """递补：都督缺（本府同知序进 → 总兵择优 → 都司择优）；
@@ -694,8 +704,10 @@ class MilitaryMixin:
                     f"擢为{court}都督府左都督。"
                 )
                 continue
-            self.recruit_military(POST_ZUODUDU, court,
-                                   min_age=45, max_age=58)
+            # 勋臣掌五府故事：无序进可擢者，先询闲住勋臣，而后另行召用
+            if self._jue_recall_for_dudu(court) is None:
+                self.recruit_military(POST_ZUODUDU, court,
+                                       min_age=45, max_age=58)
         for court in DUDU_COURTS:
             key = (court, POST_DUDUTONGZHI, 0)
             if self.military_posts.get(key) is not None:
@@ -745,8 +757,10 @@ class MilitaryMixin:
             key = (station, POST_ZONGBING, 0)
             if self.military_posts.get(key) is not None:
                 continue
-            self.recruit_military(POST_ZONGBING, station,
-                                   min_age=36, max_age=50)
+            # 闲住勋臣遇边镇之缺亦得起复（起复不得则另募宿将）
+            if self._jue_recall_for_zongbing(station) is None:
+                self.recruit_military(POST_ZONGBING, station,
+                                       min_age=36, max_age=50)
         for prov in DUZHUI_PROVINCES:
             key = (prov, POST_DUZHIHUISHI, 0)
             if self.military_posts.get(key) is not None:
@@ -849,8 +863,8 @@ class MilitaryMixin:
                 if random.random() < 0.03:
                     self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
                     self._append_military_event(
-                        f"{station}寇骑入犯，守将虚位，烽燧不警，边民苦之。"
-                    )
+            fl.border_vacant_text(station),
+        )
                 continue
             weak = w.ability <= 3 or (troubled_times and w.ability <= 4)
             if weak and random.random() < 0.06:
@@ -864,21 +878,26 @@ class MilitaryMixin:
                     zeng = f"，赠{w.zengguan}" if getattr(w, "zengguan", "") else ""
                     shi = f"，追谥{w.shihao}{zeng}" if w.shihao else zeng
                     self._append_military_event(
-                        f"寇大入{station}，总兵{w.name}身先士卒，力战殉国{shi}，"
-                        f"边人立祠祀之。"
-                    )
+            fl.border_martyr_text(station, w.name, shi),
+        )
                 else:
+                    # 败军之讥：丧师失律者，军中自有公论
+                    if not getattr(w, "nickname", "") and random.random() < 0.5:
+                        w.nickname = fl.roll_nickname_military_loser()
                     self._append_military_event(
-                        f"寇犯{station}，总兵{w.name}御之失利，丧师辱国，"
-                        f"京师震动。"
-                    )
+            fl.border_lose_text(station, w.name),
+        )
             elif w.ability >= 7 and w.merit >= 1 and random.random() < 0.05:
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 1.5)
                 w.merit += 2
+                # 名将之目：骁果大捷者或得军中之号
+                if not getattr(w, "nickname", ""):
+                    w.nickname = fl.roll_nickname_military_hero(w.ability, w.merit)
                 self._append_military_event(
-                    f"{station}总兵{w.name}督兵出塞，邀击于境上，斩获甚众，"
-                    f"捷书闻于朝。"
-                )
+            fl.border_sortie_text(station, w.name),
+        )
+                # 大捷即封：军功茂者即以边功封爵（见 nobility.py）
+                self._military_jue_war_grant(w)
         self._jinyiwei_events()
 
     def _jinyiwei_events(self):
@@ -896,25 +915,27 @@ class MilitaryMixin:
             self.dynasty_hp = min(100.0, self.dynasty_hp + 1.0)
             w.merit += 2
             self._append_military_event(
-                f"锦衣卫指挥使{w.name}缉获奸细于京师，鞫得逆谋，"
-                f"捕斩无遗，中外肃然。"
-            )
+            fl.jinyiwei_good_text(w.name),
+        )
         elif (w.ability <= 3 or (troubled_times and w.ability <= 4)) and random.random() < 0.05:
             self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
             w.merit -= 2
             self._append_military_event(
-                f"锦衣卫指挥使{w.name}罗织成狱，株连士绅，"
-                f"朝野侧目，道路以目。"
-            )
+            fl.jinyiwei_bad_text(w.name),
+        )
 
     # —— 身后谥号 ——
 
     def _grant_military_shihao(self, w, fallen_in_battle=False):
-        """身后追谥：武臣以「武」「忠」字为首；殉国者例得美谥。"""
+        """身后追谥：武臣以「武」「忠」字为首；殉国者例得美谥；
+        功臣有爵者谥必从优（勋臣不获次等之谥，见 nobility.py）。"""
         if w.shihao:
             return
         if fallen_in_battle:
             pool = WU_SHIHAO_TOP if (w.ability >= 6 or w.merit >= 2) else WU_SHIHAO_COMMON
+        elif getattr(w, "jue_rank", 0):
+            # 勋臣之谥从优：公侯伯卒，美谥常谥给之，次等不与
+            pool = WU_SHIHAO_TOP if (w.ability >= 7 or w.merit >= 5) else WU_SHIHAO_COMMON
         elif w.ability >= 8 and w.merit >= 3 and random.random() < 0.5:
             pool = WU_SHIHAO_TOP
         elif w.ability >= 5 or w.merit >= 1:
@@ -923,6 +944,9 @@ class MilitaryMixin:
             pool = WU_SHIHAO_MODEST
         used = self.used_military_shihao
         candidates = [s for s in pool if s not in used]
+        if not candidates and getattr(w, "jue_rank", 0):
+            # 勋臣美谥亦尽：重谥美谥而不予次等（一朝不重谥，从权）
+            candidates = list(dict.fromkeys(WU_SHIHAO_TOP + WU_SHIHAO_COMMON))
         if not candidates:
             all_pool = WU_SHIHAO_TOP + WU_SHIHAO_COMMON + WU_SHIHAO_MODEST
             candidates = [s for s in dict.fromkeys(all_pool) if s not in used]
@@ -984,10 +1008,8 @@ class MilitaryMixin:
         return terms
 
     def _append_military_event(self, text):
-        """武备纪事：结构与 event_happen() 一致，自动流入纪事表与国史提示词。"""
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        """武备纪事：结构与 event_happen() 一致，自动流入纪事表。"""
+        time_str = self.era_time_now()
         self.event_happened.append({
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",

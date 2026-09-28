@@ -3,6 +3,8 @@
 import math
 import random
 
+from dynasty.flavor import roll_personality, roll_zi
+
 
 def roll_ability():
     """Random ruler ability score in [1, 9] with a triangular distribution."""
@@ -84,6 +86,8 @@ class Person:
         self.survival_floor = 0
         self.miaohao = "" # 庙号
         self.zunhao = "" # 尊号（风味化称谓）
+        # 性习（登基掷定一至二条，终身不易；见 flavor.roll_emperor_traits）
+        self.traits = []
 
 
 class Minister:
@@ -129,6 +133,14 @@ class Minister:
         self.exam_year = None
         # 身份账：此人历次转任产生过的全部 id（跨系统反查用）
         self.person_ids = {self.id}
+        # 性情（入仕掷定，终身不易；见 flavor.roll_personality）
+        self.personality = roll_personality("civil")
+        # 表字（入仕授字，终身不易；详情弹窗与列传取用）
+        self.zi = roll_zi()
+        # 绰号（声望极端者得之：权臣/庸相/救时/模棱/贪墨之讥；多为空）
+        self.nickname = ""
+        # 别号（致仕归田后自号，如「澹园居士」；在仕为空）
+        self.hao = ""
 
 
 class LocalOfficial:
@@ -171,6 +183,12 @@ class LocalOfficial:
         self.exam_year = None
         # 身份账：此人历次转任产生过的全部 id（跨系统反查用）
         self.person_ids = {self.id}
+        # 性情（入仕掷定，终身不易）
+        self.personality = roll_personality("civil")
+        # 表字（入仕授字）/ 绰号（清官青天之目、贪墨之讥）/ 别号（致仕自号）
+        self.zi = roll_zi()
+        self.nickname = ""
+        self.hao = ""
 
 
 class MilitaryOfficial:
@@ -199,8 +217,20 @@ class MilitaryOfficial:
         self.is_military = True             # 类型标记（弹窗分派用）
         self.jiaxian = ""                   # 三公三孤加衔（太保/少保等；勋戚武臣例得）
         self.zengguan = ""                  # 卒后赠官（三公三孤）
+        # 功臣封爵（明制公侯伯，见 mixins/nobility.py）：jue_rank 小者爵崇
+        self.jue_rank = 0                   # 爵等（0=无爵；1=国公 2=侯 3=伯）
+        self.jue_hao = ""                   # 爵号（如「魏国公」之「魏」）
+        self.jue_year = 0                   # 授爵之年（袭爵者自承袭之年起算）
+        self.jue_hereditary = False         # 世袭罔替（开国功臣之爵）；False=流爵（止其身）
         # 身份账：武官不跨系统转任，但保持同构以便统一反查
         self.person_ids = {self.id}
+        # 性情（将种之性：骁果/沉毅/暴戾之类）
+        self.personality = roll_personality("military")
+        # 表字（行伍亦有知书者）/ 绰号（名将之目、败军之讥）
+        self.zi = roll_zi()
+        self.nickname = ""
+        # 丹书铁券：免死之数（0=无券；世券二至三死，流券一死，见 nobility.py）
+        self.tiequan = 0
 
 
 def roll_eunuch_death_age():
@@ -228,6 +258,7 @@ class Scholar:
     def __init__(self, sid, name, birth_year, exam_year, tier, rank, origin):
         self.id = sid
         self.name = name
+        self.zi = roll_zi()                   # 表字（及第题名，字以行世）
         self.birth_year = birth_year
         self.death_year = -1
         self.exam_year = exam_year            # 及第之年（= 初仕之年起算）
@@ -273,6 +304,10 @@ class EunuchOfficial:
         self.disgraced = False              # 曾以罪去职
         self.quanhuan = False               # 本任内已记「权宦」纪事（防重复）
         self.is_eunuch = True               # 类型标记（弹窗分派用）
+        # 性情（内廷之性：谨密/慧黠/横暴之类）
+        self.personality = roll_personality("eunuch")
+        # 绰号（权宦之目：「九千岁」「立皇帝」；多为空）
+        self.nickname = ""
         # 身份账：内臣不跨系统转任，保持同构以便统一反查
         self.person_ids = {self.id}
 

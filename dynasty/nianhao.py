@@ -160,8 +160,12 @@ def should_gaiyuan(
     segment_years: int,
     segment_count: int,
     rng: Optional[random.Random] = None,
+    chance_bonus: float = 0.0,
 ) -> bool:
-    """混合制：极端国运冲击 + 概率；一帝多数不改元，长寿者可多次。"""
+    """混合制：极端国运冲击 + 概率；一帝多数不改元，长寿者可多次。
+
+    chance_bonus：外加概率（大凶灾异之明年，omen.py 置「天变」旗标）。
+    """
     roll = (rng or random).random
     if abs(dynasty_hp_change) < GAIYUAN_IMPACT_THRESHOLD:
         return False
@@ -173,6 +177,7 @@ def should_gaiyuan(
     # 冲击越大略提高概率
     if abs(dynasty_hp_change) >= 7:
         chance += 0.08
+    chance += chance_bonus
     return roll() < chance
 
 
@@ -185,11 +190,22 @@ def gaiyuan_reason_from_impact(dynasty_hp_change: float) -> str:
 
 
 def gaiyuan_event_text(old_name: str, new_name: str, dynasty_hp_change: float) -> str:
+    """改元纪事：因灾异/休祥/天象各成其说，并附新年号取义之释。"""
+    from dynasty import flavor as fl
+
+    meaning = fl.nianhao_meaning(new_name)
+    tail = f"，{meaning}" if meaning else ""
     if dynasty_hp_change <= -GAIYUAN_IMPACT_THRESHOLD:
-        return f"灾异频仍，皇帝下诏改元，自 {old_name} 改为 {new_name}，以祈消弭。"
+        return fl.pick(
+            f"灾异频仍，下诏罪己，改元「{new_name}」（自{old_name}）以祈消弭{tail}。",
+            f"天变叠见，帝下诏修省，改元「{new_name}」，冀弭灾沴{tail}。",
+        )
     if dynasty_hp_change >= GAIYUAN_IMPACT_THRESHOLD:
-        return f"祥瑞叠至 / 武功告成，皇帝诏告天下，改元 {new_name}（自 {old_name}）。"
-    return f"皇帝为应天象，改元 {new_name}。"
+        return fl.pick(
+            f"武功告成，祥瑞叠至，诏改元「{new_name}」（自{old_name}）以彰盛美{tail}。",
+            f"边尘不惊，年谷顺成，群臣以嘉名请上，诏可，改元「{new_name}」{tail}。",
+        )
+    return f"帝为应天象，改元「{new_name}」{tail}。"
 
 
 def register_nianhao(used: Iterable[str], name: str) -> list:

@@ -30,6 +30,9 @@ COL_SEG_B = QColor(168, 135, 74, 0)
 COL_SEG_LINE = QColor(168, 135, 74, 130)
 COL_NIANHAO = QColor("#a8874a")
 COL_NIANHAO_TICK = QColor(168, 135, 74, 110)
+# 大事标记：灾异朱点（线上方）、嘉祥金点（线下方）
+COL_DISASTER = QColor("#b03a2e")
+COL_AUSPICIOUS = QColor("#b8860b")
 
 FONT_FAMILY = "KaiTi"
 
@@ -37,9 +40,10 @@ FONT_FAMILY = "KaiTi"
 class FortuneChartWidget(QWidget):
     """按 dynasty_hp_history 绘制的国运折线图，顶部标皇帝、底部标年号。"""
 
-    def __init__(self, history, parent=None):
+    def __init__(self, history, parent=None, markers=None):
         super().__init__(parent)
         self._history = list(history or [])
+        self._markers = dict(markers or {})
         self._emperor_segments = self._build_segments("emperor_id", "emperor")
         self._nianhao_segments = self._build_segments("nianhao", "nianhao")
         n = max(len(self._history), 1)
@@ -95,6 +99,7 @@ class FortuneChartWidget(QWidget):
         self._draw_emperor_bands(p, rect)
         self._draw_grid(p, rect)
         self._draw_line(p, rect)
+        self._draw_markers(p, rect)
         self._draw_nianhao(p, rect)
         self._draw_axes(p, rect)
         self._draw_hover(p, rect)
@@ -174,6 +179,27 @@ class FortuneChartWidget(QWidget):
             for pt in pts:
                 p.drawEllipse(pt, 2.4, 2.4)
 
+    def _draw_markers(self, p, rect):
+        """大事标记：灾异朱点悬于线上，嘉祥金点缀于线下。"""
+        if not self._markers:
+            return
+        p.setPen(Qt.NoPen)
+        for idx, cats in self._markers.items():
+            if not (0 <= idx < len(self._history)):
+                continue
+            x = self._x(idx, rect)
+            y = self._y(self._history[idx]["hp"], rect)
+            if "灾" in cats:
+                p.setBrush(QBrush(COL_DISASTER))
+                p.drawEllipse(QPointF(x, y - 8), 3.2, 3.2)
+            if "贺" in cats:
+                p.setBrush(QBrush(COL_AUSPICIOUS))
+                diamond = QPolygonF([
+                    QPointF(x, y + 5), QPointF(x + 3.6, y + 9),
+                    QPointF(x, y + 13), QPointF(x - 3.6, y + 9),
+                ])
+                p.drawPolygon(diamond)
+
     def _draw_axes(self, p, rect):
         p.setPen(QPen(COL_AXIS, 1.4))
         p.drawLine(rect.bottomLeft(), rect.bottomRight())
@@ -205,6 +231,10 @@ class FortuneChartWidget(QWidget):
 
         text = (f"{rec.get('time', '')}（国祚{rec['year']}年）　"
                 f"{rec.get('emperor', '')}　国运 {rec['hp']:.0f}")
+        cats = self._markers.get(idx) or set()
+        if cats:
+            tags = "/".join("灾异" if c == "灾" else "嘉祥" for c in sorted(cats))
+            text += f"　·　{tags}"
         p.setFont(QFont(FONT_FAMILY, 10))
         fm = p.fontMetrics()
         tw = fm.horizontalAdvance(text) + 16
@@ -244,7 +274,7 @@ class FortuneChartWidget(QWidget):
 class FortuneChartDialog(QDialog):
     """承载国运折线图的对话框（横向滚动，适配长国祚）。"""
 
-    def __init__(self, history, dynasty_name="", parent=None):
+    def __init__(self, history, dynasty_name="", parent=None, markers=None):
         super().__init__(parent)
         self.setWindowTitle(f"{dynasty_name}朝国运图" if dynasty_name else "王朝国运图")
         self.resize(860, 540)
@@ -256,12 +286,15 @@ class FortuneChartDialog(QDialog):
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
 
-        hint = QLabel("上标在位皇帝，下标年号更迭（▲ 为改元），移动鼠标查看逐年国运")
+        hint = QLabel(
+            "上标在位皇帝，下标年号更迭（▲ 为改元）；"
+            "朱点灾异 · 金点嘉祥，移动鼠标查看逐年国运"
+        )
         hint.setObjectName("hint_label")
         hint.setAlignment(Qt.AlignCenter)
         layout.addWidget(hint)
 
-        chart = FortuneChartWidget(history)
+        chart = FortuneChartWidget(history, markers=markers)
         scroll = QScrollArea()
         scroll.setWidget(chart)
         scroll.setWidgetResizable(False)

@@ -8,6 +8,7 @@ import random
 
 from dynasty.models import Minister
 from dynasty.mixins.career import combined_jiaxian
+from dynasty import flavor as fl
 
 # 官职（明制）：内阁三级 + 六部 + 九卿（七员）+ 卿贰/寺监/翰苑/科道（十七员），共 35 职
 POST_SHOUFU = "首辅"
@@ -577,7 +578,10 @@ class CourtMixin:
             else:
                 self.recruit_minister(post, min_age=40, max_age=52, prior_tenure=prior)
         shoufu = self.get_shoufu()
-        self._append_court_event(f"拜{shoufu.name}为内阁首辅，总揽机务。")
+        self._grant_nickname_if_worthy(shoufu, is_shoufu=True)
+        self._append_court_event(
+            fl.shoufu_appoint_text(shoufu.name),
+        )
 
     # —— 年度演化 ——
 
@@ -631,6 +635,10 @@ class CourtMixin:
             # 罢黜/削职/谪贬：获罪去职，身后多不获谥
             if exit_reason in ("罢", "削职", "谪贬", "伏诛", "赐死"):
                 m.disgraced = True
+            # 致仕/病免/终养：归田林下，或自取别号（放情山水之风）
+            if exit_reason in ("致仕", "病免", "终养") and not getattr(m, "hao", "") \
+                    and random.random() < 0.4:
+                m.hao = fl.roll_hao()
             # 罢黜/外放/谪贬/削职：进入地方官待补池（贬谪通道）
             if exit_reason in ("罢", "削职", "外放", "谪贬"):
                 m.available_local = True
@@ -802,12 +810,12 @@ class CourtMixin:
                     shi = f"，追谥{m.shihao}" if m.shihao else ""
                     if reason == "暴卒":
                         self._append_court_event(
-                            f"内阁首辅{m.name}暴卒于任上，朝野骇愕{zeng}{shi}。"
-                        )
+            fl.shoufu_sudden_text(m.name, zeng, shi),
+        )
                     else:
                         self._append_court_event(
-                            f"内阁首辅{m.name}卒于任上，帝辍朝三日{zeng}{shi}。"
-                        )
+            fl.shoufu_die_text(m.name, zeng, shi),
+        )
                 continue
             # 高年致仕 / 病免 / 终养
             if m.age >= RETIRE_AGE:
@@ -865,8 +873,8 @@ class CourtMixin:
                 ):
                     zeng = f"，赠{m.zengguan}" if getattr(m, "zengguan", "") else ""
                     self._append_court_event(
-                        f"前首辅{m.name}薨于里第{zeng}，谥{m.shihao}。"
-                    )
+            fl.shoufu_home_text(m.name, zeng, m.shihao),
+        )
 
     def _grant_minister_shihao(self, m):
         """身后追谥：寻常卒后多得谥；材具高者更易得美谥之极（文正等）。
@@ -909,6 +917,18 @@ class CourtMixin:
         m.shihao = random.choice(candidates)
         used.add(m.shihao)
 
+    def _grant_nickname_if_worthy(self, m, is_shoufu=False):
+        """拜相/权成时掷绰号（一朝一定，已有者不改；不堪称者不授）。"""
+        if m is None or getattr(m, "nickname", "") or not m.is_alive:
+            return
+        m.nickname = fl.roll_nickname(
+            m.ability,
+            getattr(m, "integrity", 5),
+            m.merit,
+            quanchen=m.quanchen,
+            is_shoufu=is_shoufu,
+        )
+
     def _court_quanchen_check(self):
         """权臣秉政：主上暗弱而首辅雄才怀志、久居揆席，则威权震主（每任首辅至多记一次）。
 
@@ -928,9 +948,10 @@ class CourtMixin:
             and random.random() < 0.25
         ):
             shoufu.quanchen = True
+            self._grant_nickname_if_worthy(shoufu, is_shoufu=True)
             self._append_court_event(
-                f"首辅{shoufu.name}秉政日久，中外奏章皆决于私第，帝拱手而已。"
-            )
+            fl.quanchen_text(shoufu.name),
+        )
             # 权柄下移：政务犹能运转（首辅之才补国运），然纲纪隳颓（略损）；
             # 国祚生死只在 gamemin_dynasty() 结算，此处不直接压到 0 以下
             self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
@@ -973,8 +994,8 @@ class CourtMixin:
                 pool = SANGONG_TITLES if (tenure >= 14 or shoufu.quanchen) else SANGU_TITLES
                 shoufu.jiaxian = combined_jiaxian(random.choice(pool))
                 self._append_court_event(
-                    f"首辅{shoufu.name}辅政有年，勋德茂著，加{shoufu.jiaxian}衔。"
-                )
+            fl.shoufu_jiaxian_text(shoufu.name, shoufu.jiaxian),
+        )
         # 特进殊恩：任久勋著之首辅（权臣尤易蒙宠），散阶越至正一品
         if (
             shoufu is not None and not getattr(shoufu, "tejin", False)
@@ -985,8 +1006,8 @@ class CourtMixin:
         ):
             shoufu.tejin = True
             self._append_court_event(
-                f"首辅{shoufu.name}勋望冠世，诏加特进，位在群臣之上。"
-            )
+            fl.shoufu_tejin_text(shoufu.name),
+        )
         # 六部长贰之尤著者间加三孤（低频，防衔满天下）
         if random.random() < 0.15:
             candidates = [
@@ -1034,6 +1055,7 @@ class CourtMixin:
                 cifu = self.get_post_holder(POST_CIFU)
                 if cifu is not None:
                     self._move_minister(cifu, POST_CIFU, POST_SHOUFU)
+                    self._grant_nickname_if_worthy(cifu, is_shoufu=True)
                     self._append_court_event(f"拜{cifu.name}为内阁首辅，朝野属望。")
                     moved = True
 
@@ -1127,6 +1149,7 @@ class CourtMixin:
             if self.court_posts.get(post) is None:
                 m = self.recruit_minister(post, min_age=48, max_age=60)
                 if post == POST_SHOUFU:
+                    self._grant_nickname_if_worthy(m, is_shoufu=True)
                     self._append_court_event(f"擢{m.name}入阁为首辅，以补台阁之虚。")
         # 兜底：遍历全部朝职，仍空者直接简用，保证 35 职常满（防同年多缺、阈值过严等极端）
         for post in ALL_POSTS:
@@ -1259,10 +1282,8 @@ class CourtMixin:
                 break
 
     def _append_court_event(self, text):
-        """朝廷纪事：结构与 event_happen() 一致，自动流入纪事表与国史提示词。"""
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        """朝廷纪事：结构与 event_happen() 一致，自动流入纪事表。"""
+        time_str = self.era_time_now()
         self.event_happened.append({
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",

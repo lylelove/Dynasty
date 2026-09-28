@@ -126,8 +126,6 @@ id 与文武官员共用 `next_official_id`；`person_ids` 身份账与
 
 `{year, label（干支科份）, time（年号纪年）, chief/chief_txt/chief_mid/chief_post,
 zhuangyuan/bangyan/tanhua, total, note（恩科/科场案）, scholar_ids}`。
-国史提示词【八、科举】节按科输出一行（主考/状元/取士/备注），
-超 60 科压缩中段；科第名臣之尤著者（鼎甲且今在任者）另列小传素材。
 
 ## 重置
 
@@ -155,3 +153,11 @@ zhuangyuan/bangyan/tanhua, total, note（恩科/科场案）, scholar_ids}`。
 
 乡试/会试分层与会元、庶吉士教习、武举联动武备系统、科场党争（考官门生
 关系网）、恩诏增额。
+
+## V1.90 四期增补：殿试策问
+
+每科 `_hold_exam_session` 以 `fl.exam_cewen(dims, 在世党数)` 掷一道**策问**：
+四维最耗处先问（军备→边饷、民力→河工、财赋→理财、吏治→吏治），在世党 ≥3
+则问朋党，承平（四维皆 ≥75）则问礼乐——问什么，正见当朝什么最痛。
+策问存 `session["cewen"]`（主题 `cewen_theme`），登科录弹窗卷首展示
+（旧档无策问则不书）。

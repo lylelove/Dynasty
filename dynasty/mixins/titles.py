@@ -7,6 +7,7 @@
 """
 import random
 
+from dynasty import flavor as fl
 from dynasty.models import FEMALE_RANK_LABEL
 
 
@@ -255,6 +256,7 @@ class TitlesMixin:
         - 将军中尉：无封号，直接授职
         - 女封：帝女公主、亲王女郡主、郡王女县主（封号取美名池），余宗女无封
         """
+        newly_enfeoffed = []
         for p in self.people:
             if not p.is_alive or p.age < 10:
                 continue
@@ -291,12 +293,24 @@ class TitlesMixin:
                 if not p.title_name:
                     p.title_name = self.draw_title_name(p.title_rank)
                 if p.title_name:
+                    was_enfeoffed = p.has_title
                     p.has_title = True
                     if not getattr(p, "fief_region", ""):
                         p.fief_region = self._assign_fief_region(p.title_name)
+                    if not was_enfeoffed:
+                        newly_enfeoffed.append(p)
             else:
                 # 将军中尉：即授职名
                 p.has_title = True
+
+        # 就藩纪事：之国于某省（亲王/郡王初受封）
+        for p in newly_enfeoffed:
+            role = self.format_enfeoffed_title(p.title_name, p.title_rank)
+            self.record_person_event(
+                fl.enfeoff_text(role, p.fief_region, p.age),
+                subject=p.name,
+                subject_role=role,
+            )
 
     def _inherit_fief(self, deceased):
         """王府承袭（仅亲王/郡王）：嫡长（含代位）袭同封同爵（世袭罔替）；
@@ -320,7 +334,7 @@ class TitlesMixin:
             self.apply_adoption(deceased, adoptee)
             deceased.extinct = False
             if deceased.title_name:
-                self._transfer_fief(deceased, adoptee)
+                self._transfer_fief(deceased, adoptee, adoption=True)
             return
 
         deceased.extinct = self.check_extinct(deceased.id)
@@ -328,9 +342,15 @@ class TitlesMixin:
             self.available_title_pools.setdefault(
                 deceased.title_rank, []
             ).append(deceased.title_name)
+            role = self.format_enfeoffed_title(deceased.title_name, deceased.title_rank)
+            self.record_person_event(
+                fl.extinct_fief_text(deceased.title_name),
+                subject=deceased.name,
+                subject_role=role,
+            )
             deceased.has_title = False
 
-    def _transfer_fief(self, deceased, heir):
+    def _transfer_fief(self, deceased, heir, adoption=False):
         """将王府封号移交承袭人；承袭人原有王府封号退还池。封国所在省随封不移。"""
         if heir.has_title and heir.title_name and heir.title_name != deceased.title_name:
             self.available_title_pools.setdefault(
@@ -342,6 +362,23 @@ class TitlesMixin:
         heir.has_title = True
         heir.is_heir = False  # 已袭爵为国主，不再是世子
         deceased.has_title = False
+
+        # 袭封纪事：世袭罔替（过继者书「嗣」，名实相副）
+        if deceased.title_name:
+            role = self.format_enfeoffed_title(heir.title_name, heir.title_rank)
+            heir_suffix = "世子" if heir.title_rank == 1 else "长子"
+            # shihao 已是全称（如「楚厉王」），不再过 format 以免重封号
+            dead_title = (
+                getattr(deceased, "shihao", "")
+                or self.format_enfeoffed_title(deceased.title_name, deceased.title_rank)
+            )
+            self.record_person_event(
+                fl.inherit_fief_text(
+                    dead_title, heir_suffix, heir.name, role, adoption=adoption
+                ),
+                subject=heir.name,
+                subject_role=role,
+            )
 
     def gamemin_family_shihao_titles(self):
         self._grant_initial_titles()

@@ -105,7 +105,9 @@ merit ≈
 ### 史书记录 `_record_emperor`
 
 除原有字段外写入：`merit`、`dynasty_hp_start/end/peak/trough`、
-`empress`（皇后名，见 [24-harem.md](./24-harem.md)）。
+`empress`（皇后名，见 [24-harem.md](./24-harem.md)）、
+`traits`（性习）、`ling`（葬陵；`null`=亡国无所葬）、
+`shichen`（「史臣曰」原文——实录弹窗取用，见 [12-app.md](./12-app.md)）。
 
 ---
 
@@ -153,4 +155,33 @@ merit ≈
 ## 9. 新君换代与帝德状态的复位
 
 `gamemin_emperor_new` 末尾重置帝德状态：`minor_accession =（新君龄 <14）`、
-`education_done`、`reclusion_years = 0`、`emperor_reclusive = False`。
+`education_done`、`reclusion_years = 0`、`emperor_reclusive = False`、
+`_qiuyan_emperor_id = None`。
+
+## 10. 性习（V1.90 四期）
+
+- **掷定**：登基时 `fl.roll_emperor_traits()` 掷一至二条（互斥者不同取：
+  恭俭↔好货、好学↔耽于逸乐、仁柔↔猜忌），存 `Person.traits`，终身不易
+  （开国帝在 `gamestart` 掷，旧档在位者不补掷）。
+- **轻挂钩**（各系统经 `emperor_traits()` 取用）：
+  - `耽于逸乐` → 怠政阈值视同声色 +10（`_emperor_decadence_check`）；
+  - `好学` → 亲政结算正增益 +1（`_settle_emperor_education`）；
+  - `好货` → 矿监税使触发率 +0.15（finance，见 [21-finance.md](./21-finance.md)）；
+  - `恭俭` → 岁出省浮费 4%（finance）；
+  - `耽于逸乐` → 大兴土木纪事多营「豹房」之目（flavor `{宫}` 槽位）。
+- **性习之笔** `_emperor_trait_events`（年度至多一笺，纯风味不动国运）：
+  好神仙（建醮/服丹）、喜营造（缮西苑）、精骑射（校猎/大阅）、
+  工诗善书（御制颁赐）、恭俭（减膳撤乐）、猜忌（杖谴左右）。
+- **展示**：今上 Tab「性习」行（悬浮形似之状）、人物详情、皇帝列表悬浮、
+  实录弹窗、`listjson["traits"]`。
+
+## 11. 求言诏与山陵（V1.90 四期）
+
+- **求言诏** `_qiuyan_check`（`gamemin_emperor` 岁首）：国运 ≤35 而本帝
+  未下诏者下诏求直言（一帝一诏，`_qiuyan_emperor_id` 记档；国运 +1，
+  言路既开人情稍安）。
+- **山陵**：`gamemin_shihao` 末 `_assign_mausoleum` 择未用陵名
+  （`fl.MAUSOLEUM_POOL`，一朝不重名；亡国之岁无所葬），存 `_current_ling`；
+  帝崩纪事缀「葬于某陵」，崩岁国库出山陵营建之费 20 万两。
+- **实录**：`listjson` 增 `traits` / `ling`（亡国为 `null`）/ `shichen`
+  （「史臣曰」在位总评原文，崩纪与实录共用一次成文），供 app 实录弹窗。

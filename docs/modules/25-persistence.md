@@ -63,3 +63,12 @@
   junior_since_year/junior_terms`、`Minister.junior_terms/tejin/benguan/origin`、
   `LocalOfficial.junior_terms/origin`（见 [26-career.md](./26-career.md)）。
   旧档进士无初职者，候铨身份列退回风味称谓，游戏不中断。
+
+## V1.90 四期增补
+
+- `_OBJ_FIELD_DEFAULTS` 新增缺省：`Person.traits`（皇帝性习）；
+  `Minister/LocalOfficial/Scholar.zi`（表字）、`Minister/LocalOfficial.hao`
+  （别号）、`LocalOfficial/MilitaryOfficial/EunuchOfficial.nickname`（绰号）、
+  `MilitaryOfficial.tiequan`（铁券免死之数）。旧档读入自动补空，不重掷骰值。
+- `_after_load_fixups` 增 `rebuild_consorts_from_names`：旧档无妃嫔位号账
+  而 `consort_names` 在者按名单补立（宠遇中平，位号掷自词池）。

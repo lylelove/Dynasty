@@ -58,9 +58,8 @@ dynasty_age += 1
 ## 2.1 多样终局：`_dynasty_collapse(reason)`
 
 社稷倾覆的**统一收束**：盖棺末帝、亡国标志、终笔文案与结束弹窗。
-王朝不止一种死法，缘由记入 `state.dynasty_fall_reason`，天下大势终笔
-（`dynasty_st`，`dynasty_function_st` 对已亡之局不再覆写）与国史提示词
-【一、王朝概况】「亡国缘由」行取用：
+王朝不止一种死法，缘由记入 `state.dynasty_fall_reason`，由天下大势终笔
+（`dynasty_st`，`dynasty_function_st` 对已亡之局不再覆写）取用：
 
 | reason | 终笔 | 触发方 |
 |--------|------|--------|

@@ -8,6 +8,7 @@
 import random
 
 from dynasty.models import Party
+from dynasty import flavor as fl
 from dynasty.mixins.court import (
     POST_SHOUFU, POST_CIFU, QUNFU_POSTS, SIX_MINISTRIES,
     POST_YUSHI_LEFT, POST_YUSHI_RIGHT, post_display,
@@ -23,15 +24,8 @@ PARTY_NAME_ROOTS = [
     "东林", "浙", "齐", "楚", "昆", "宣", "江右", "秦",
     "晋", "蜀", "闽", "洛", "湘", "粤",
 ]
-# 党风（立党时随机一定，供界面与史笔取用）
-PARTY_STYLES = [
-    "清议激切，以直声自任",
-    "老成谋国，因循持重",
-    "以经义相高，门户森严",
-    "务实干练，专言事功",
-    "广通声气，座主门生相援",
-    "依附权要，趋炎承风",
-]
+# 党风（词池归 flavor.PARTY_STYLES；此处保留别名供既有导入）
+PARTY_STYLES = fl.PARTY_STYLES
 
 # 并存党派上限 / 最早立党之年 / 两次立党最小间隔 / 解散成员下限
 PARTY_MAX_ACTIVE = 4
@@ -221,12 +215,11 @@ class PartyMixin:
             m.party_id = party.id
         self.party_last_found_year = self.year
         names = "、".join(m.name for m in others)
-        with_txt = f"，与{names}等相结" if names else ""
         self._append_party_event(
             party,
-            f"{founder.name}以声气相求{with_txt}，遂成「{party.name}」，"
-            f"其党{party.style}，朋党之渐自此始。",
+            fl.party_founded_text(founder.name, names, party.name, party.style),
             notable=True,
+            actors=[founder, *others],
         )
 
     def _found_party(self, founder):
@@ -235,7 +228,7 @@ class PartyMixin:
         roots = unused or PARTY_NAME_ROOTS
         name = random.choice(roots) + "党"
         self.used_party_names.add(name)
-        party = Party(self.next_party_id, name, random.choice(PARTY_STYLES), self.year)
+        party = Party(self.next_party_id, name, random.choice(fl.PARTY_STYLES), self.year)
         self.next_party_id += 1
         party.founder_name = founder.name
         party.leader_id = founder.id
@@ -279,13 +272,19 @@ class PartyMixin:
                 chance += 0.02
             if self.year > 40:
                 chance += 0.02     # 科第渐盛，门户之见浸深
-            # 野心热中者易于趋附；清望极高者孤介自守，耻于攀援
+            # 野心热中者易于趋附；清望极高者孤介自守，耻于攀援；
+            # 圆滑者见风使舵，耿直者耻于朋比（性情轻挂钩）
             ambition = getattr(o, "ambition", 5)
             integrity = getattr(o, "integrity", 5)
             if ambition >= 7:
                 chance += 0.02
             if integrity >= 8:
                 chance -= 0.03
+            pers = getattr(o, "personality", None) or []
+            if "圆滑" in pers:
+                chance += 0.02
+            if "耿直" in pers:
+                chance -= 0.02
             if random.random() >= max(0.0, chance):
                 continue
             # 同年网络与座主门生：科第渊源先于声势（见 _party_same_year_bias）；
@@ -303,18 +302,14 @@ class PartyMixin:
             # 尚书级以上入党记一笔，余不刷屏
             if official_weight(o) >= 7 and random.random() < 0.6:
                 leader = self.resolve_official_anywhere(party.leader_id)
-                if leader is not None:
-                    self._append_party_event(
-                        party,
-                        f"{post_display(o.post)}{o.name}自附于{party.name}"
-                        f"{leader.name}门下，士论以为趋附。",
-                    )
-                else:
-                    self._append_party_event(
-                        party,
-                        f"{post_display(o.post)}{o.name}自附于{party.name}，"
-                        f"士论以为趋附。",
-                    )
+                self._append_party_event(
+                    party,
+                    fl.party_join_text(
+                        post_display(o.post), o.name, party.name,
+                        leader.name if leader is not None else None,
+                    ),
+                    actors=[o] + ([leader] if leader is not None else []),
+                )
 
     def _weighted_party_choice(self, parties, weights):
         total = sum(weights)
@@ -407,6 +402,16 @@ class PartyMixin:
             return "去职"
         return "势衰"
 
+    def _seal_leader_ledger(self, party, new_id, end_reason):
+        """解散记账兜底：无魁之党（leader_id 已 None）或账面无在开条目时，
+        末账亦以「党散」闭之——解散之党末账缘由必为党散（见 test_run）。"""
+        if not end_reason or new_id is not None or not party.leader_history:
+            return
+        last = party.leader_history[-1]
+        if last.get("end_year") is None:
+            last["end_year"] = self.year
+        last["end_reason"] = end_reason
+
     def _set_party_leader(self, party, new_id, new_obj, end_reason=None):
         """党魁沿革落账：易人则闭旧账（缘由见 _leader_exit_reason）开新账。
 
@@ -418,6 +423,7 @@ class PartyMixin:
                 rec.get("end_year") is None for rec in party.leader_history
             ):
                 party.leader_history.append(self._new_leader_rec(new_obj))
+            self._seal_leader_ledger(party, new_id, end_reason)
             return
         for rec in reversed(party.leader_history):
             if rec.get("end_year") is None:
@@ -429,6 +435,7 @@ class PartyMixin:
         party.leader_id = new_id
         if new_obj is not None:
             party.leader_history.append(self._new_leader_rec(new_obj))
+        self._seal_leader_ledger(party, new_id, end_reason)
 
     def _record_party_power(self, party, members_n):
         """势力轨迹落账：每年一点（年内二次重算，后者覆写前者）。"""
@@ -527,9 +534,9 @@ class PartyMixin:
             )
             self._append_party_event(
                 attacker,
-                f"{attacker.name}交章弹劾{title}{target.name}，"
-                f"诏罢其职，{rival.name}之势稍沮。",
+                fl.party_attack_win_text(attacker.name, title, target.name, rival.name),
                 notable=notable,
+                actors=[target],
             )
             self._remove_from_post(target, target_post, "劾罢")
         else:
@@ -540,8 +547,8 @@ class PartyMixin:
                 random.choice(fail_members).merit -= 1
             self._append_party_event(
                 attacker,
-                f"{attacker.name}攻{title}{target.name}不克，"
-                f"反遭切责，其党稍沮。",
+                fl.party_attack_fail_text(attacker.name, title, target.name),
+                actors=[target],
             )
 
     def _party_curb_dominant(self):
@@ -577,14 +584,19 @@ class PartyMixin:
         self.dynasty_hp = min(100.0, self.dynasty_hp + 0.3)
         self._append_party_event(
             top,
-            f"帝察{top.name}势倾朝野，虑尾大不掉，"
-            f"罢其党魁{post_display(post)}{leader.name}以裁抑之。",
+            fl.party_curb_text(top.name, post_display(post), leader.name),
             notable=True,
+            actors=[leader],
         )
 
     def _pick_target(self, holders):
-        """的选：官权为权抽一人（官愈高愈危）。"""
-        weights = [w for w, _, _ in holders]
+        """的选：官权为权抽一人（官愈高愈危）；耿直者易为怨府，权外另加。"""
+        def weight(entry):
+            w, _, m = entry
+            if "耿直" in (getattr(m, "personality", None) or []):
+                return w + 1
+            return w
+        weights = [weight(h) for h in holders]
         total = sum(weights)
         r = random.random() * total
         acc = 0.0
@@ -611,9 +623,9 @@ class PartyMixin:
         self.dynasty_hp = max(1.0, self.dynasty_hp - 1.5)
         self._append_party_event(
             attacker,
-            f"{attacker.name}势倾朝野，兴大狱，{names}先后削籍去位，"
-            f"{rival.name}为之夺气，海内侧目。",
+            fl.party_purge_text(attacker.name, names, rival.name),
             notable=True,
+            actors=[m for _, m in victims],
         )
         for post, m in victims:
             self._remove_from_post(m, post, "削职")
@@ -654,9 +666,9 @@ class PartyMixin:
                     self._remove_from_post(m, post, "劾罢")
             self._append_party_event(
                 None,
-                f"京察之典奉行，计典澄明，{names}以「疲软不任事」坐黜，"
-                f"吏治为之一肃。",
+                fl.party_jingcha_clear_text(names),
                 notable=True,
+                actors=victims,
             )
             return
         by_power = sorted(parties, key=lambda p: -p.power)
@@ -679,9 +691,9 @@ class PartyMixin:
         self.dynasty_hp = max(1.0, self.dynasty_hp - 0.5)
         self._append_party_event(
             attacker,
-            f"京察之典，{attacker.name}把持之，{names}坐以「不谨」论黜，"
-            f"察典为党争之具，清议哗然。",
+            fl.party_jingcha_strife_text(attacker.name, names),
             notable=True,
+            actors=[m for _, post, m in holders[:n_remove]],
         )
         for _, post, m in holders[:n_remove]:
             self._remove_from_post(m, post, "削职")
@@ -709,7 +721,7 @@ class PartyMixin:
             for p in allied:
                 self._party_dissolve(
                     p,
-                    f"司礼监失势，{p.name}顿失内廷奥援，朝旨穷治阉党，其党尽逐。",
+                    fl.party_eunuch_ruin_text(p.name),
                 )
             self.bump_dim("吏治", 1.0)
             return
@@ -735,9 +747,9 @@ class PartyMixin:
             pick.eunuch_allied_year = self.year
             self._append_party_event(
                 pick,
-                f"{pick.name}附司礼监{zhangyin.name}为奥援，内外相结，"
-                f"士论目为阉党，正人侧目。",
+                fl.party_eunuch_ally_text(pick.name, zhangyin.name),
                 notable=True,
+                actors=[zhangyin],
             )
 
     # —— 新君与党势 ——
@@ -757,7 +769,7 @@ class PartyMixin:
             if random.random() < 0.6:
                 self._party_dissolve(
                     p,
-                    f"新君临朝，痛治阉党，「{p.name}」首尾者尽逐，朝野称快。",
+                    fl.party_new_emperor_eunuch_purge_text(p.name),
                 )
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
                 self.bump_dim("吏治", 1.5)
@@ -770,13 +782,14 @@ class PartyMixin:
             if not getattr(leader, "is_alive", False) or getattr(leader, "retired", False):
                 # 权臣已去位/身故，而其党犹在：新君顺藤清算
                 self._party_dissolve(
-                    p, f"新君临朝，痛惩朋比，尽逐「{p.name}」，朝纲为之一振。",
+                    p, fl.party_new_emperor_quan_purge_text(p.name, leader_alive=False),
                 )
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
                 return
             if random.random() < 0.4:
-                self._party_dissolve(p, f"新君临朝，忌{p.name}权重，"
-                                         f"尽逐其党，朝纲为之一振。")
+                self._party_dissolve(
+                    p, fl.party_new_emperor_quan_purge_text(p.name, leader_alive=True),
+                )
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
                 return
         # 明君抑党：申诫百官，各党攻讦稍戢
@@ -786,7 +799,7 @@ class PartyMixin:
             self.dynasty_hp = min(100.0, self.dynasty_hp + 0.3)
             self._append_party_event(
                 None,
-                "新君察朋党交攻之弊，申诫百官各修职守，党势稍戢。",
+                fl.party_new_emperor_warn_text(),
                 notable=True,
             )
 
@@ -813,18 +826,28 @@ class PartyMixin:
         for o in getattr(self, "local_officials", []):
             if o.party_id == party.id:
                 o.party_id = None
-        text = event_text or (
-            f"「{party.name}」凋零殆尽，渐不复振，党人星散。"
-        )
+        text = event_text or fl.party_natural_disband_text(party.name)
         self._append_party_event(party, text, notable=bool(event_text) or party.strife_wins >= 2)
 
     # —— 纪事 ——
 
-    def _append_party_event(self, party, text, notable=False):
-        """党争纪事：全员入朋党档案（党派页可查），要者入天下纪事与国史。"""
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+    def _append_party_event(self, party, text, notable=False, actors=None):
+        """党争纪事：全员入朋党档案（党派页可查），要者入天下纪事与国史。
+
+        actors 为事件涉及人物（官员/内臣对象）：落账其 id 与名，
+        供党争页将纪事中人名转为可点链接；旧档无 people 键，页面自会按
+        名录反查兜底。
+        """
+        time_str = self.era_time_now()
+        people = []
+        if actors:
+            seen = set()
+            for o in actors:
+                oid = getattr(o, "id", None)
+                if oid is None or oid in seen:
+                    continue
+                seen.add(oid)
+                people.append({"id": oid, "name": o.name})
         self.party_events.append({
             "time": time_str,
             "year": self.year,
@@ -832,6 +855,7 @@ class PartyMixin:
             "party": party.name if party is not None else "",
             "event": text,
             "notable": notable,   # 党派势力图之标注（旧档无此键，取默认 False）
+            "people": people,     # 涉及人物账（旧档无此键，页面按名录反查）
         })
         if notable:
             self.event_happened.append({

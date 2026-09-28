@@ -10,6 +10,8 @@ import random
 
 from dynasty.mixins.dimensions import DIM_CAIFU, DIM_MINLI, DIM_LIZHI, DIM_JUNBEI
 from dynasty.mixins.eunuch import POST_ZHANGYIN
+from dynasty.mixins.nobility import JUE_STIPEND_BY_RANK
+from dynasty import flavor as fl
 
 # 岁入基准（万两）：两京一十三省田赋盐税之入，随民力吏治丰歉浮动
 TAX_BASE = 400.0
@@ -46,6 +48,9 @@ class FinanceMixin:
         net = income - expense
         self.treasury = max(0.0, self.treasury + net)
         self.last_fiscal_net = round(net, 1)
+        # 岁入岁出快照（国库史笔一行取用，见 app.update_dims_ui）
+        self.last_fiscal_income = round(income, 1)
+        self.last_fiscal_expense = round(expense, 1)
         # 宗禄占岁入之比（宗室生育闸门与裁禄之议取用，见 family.py）
         self._clan_stipend_ratio = round(self._clan_stipend_total / max(1.0, income), 3)
 
@@ -70,9 +75,11 @@ class FinanceMixin:
         return TAX_BASE * max(0.3, min(1.35, factor))
 
     def _fiscal_expense(self):
-        """岁出：官俸有定、军饷随边警、宗禄随宗室人口蕃衍而浩繁。
+        """岁出：官俸有定、军饷随边警、宗禄随宗室人口蕃衍而浩繁，
+        勋臣爵禄随世爵承袭而岁增。
 
-        宗禄含男系八等与女封（公主郡主县主）——宗口与帝女皆食国储。
+        宗禄含男系八等与女封（公主郡主县主）——宗口与帝女皆食国储；
+        勋臣公侯伯虽闲住亦承禄（明制勋臣世代食俸，见 nobility.py）。
         """
         heads = (
             len([m for m in self.ministers if m.is_alive and not m.retired])
@@ -95,9 +102,16 @@ class FinanceMixin:
             stipend += CLAN_STIPEND_BY_RANK.get(p.title_rank, 0.3)
         self._clan_stipend_total = stipend
         expense += stipend
+        # 勋臣爵禄：在世公侯伯按等支禄（罪废者已夺爵，不列）
+        for w in self.military_officials:
+            if w.is_alive and getattr(w, "jue_rank", 0):
+                expense += JUE_STIPEND_BY_RANK.get(w.jue_rank, 0.5)
         # 边警剿饷：本年外衅流寇之耗（foreign/rebellion 直接累入）
         expense += getattr(self, "_war_cost_this_year", 0.0)
         self._war_cost_this_year = 0.0
+        # 帝性恭俭：服御省约，岁省浮费（性习轻挂钩）
+        if "恭俭" in self.emperor_traits():
+            expense *= 0.96
         return expense
 
     # —— 亏空连锁 ——
@@ -115,13 +129,14 @@ class FinanceMixin:
             self._extra_tax_active = True
             self.bump_dim(DIM_MINLI, -2.0)
             self._append_finance_event(
-                "国用不给，廷议额赋外增派，州县奉行，民间愁叹。", notable=True,
-            )
+            fl.extra_tax_text(),
+            notable=True,
+        )
         if self.treasury <= 1.0 and random.random() < 0.5:
             self.bump_dim(DIM_JUNBEI, -3.0)
             self._append_finance_event(
-                "太仓库竭，京营边镇饷银积欠经年，士卒有菜色。",
-            )
+            fl.empty_treasury_text(),
+        )
 
     def _finance_mutiny_check(self):
         """欠饷兵变：库竭而军备亦弛，戍卒鼓噪索饷，边镇骚然。
@@ -137,10 +152,9 @@ class FinanceMixin:
             self.bump_dim(DIM_MINLI, -1.0)
             self.dynasty_hp = max(1.0, self.dynasty_hp - 1.0)
             self._append_finance_event(
-                "边镇戍卒以积欠饷银鼓噪哗变，杀官据城，旋经抚谕而定，"
-                "然军心之坏自此始。",
-                notable=True,
-            )
+            fl.mutiny_text(),
+            notable=True,
+        )
 
     def _finance_relief(self):
         """纾困：内帑稍充而民力不裕，发粟赈济（理财之正道）。"""
@@ -152,31 +166,34 @@ class FinanceMixin:
             self.treasury -= TREASURY_RELIEF_COST
             self.bump_dim(DIM_MINLI, 3.0)
             self._append_finance_event(
-                "发帑金赈济被灾诸郡，蠲免逋赋，民情感悦。",
-            )
+            fl.relief_text(),
+        )
 
     # —— 矿监税使 ——
 
     def _finance_mine_tax(self):
-        """矿监税使：库竭而权宦用事，中使四出开矿征税——国库稍纾，四海骚然。"""
+        """矿监税使：库竭而权宦用事，中使四出开矿征税——国库稍纾，四海骚然。
+
+        帝性好货者，中官之请易从（触发率上浮）。
+        """
         zhangyin = self.get_eunuch_post_holder(POST_ZHANGYIN)
         quanhuang = (
             zhangyin is not None and zhangyin.is_alive and not zhangyin.retired
             and (zhangyin.ability >= 5 or self.emperor_ab <= 4)
         )
         if not self.mine_tax_active:
+            chance = 0.35 + (0.15 if "好货" in self.emperor_traits() else 0.0)
             if (
                 self.treasury < MINE_TAX_TREASURY_LEVEL
                 and quanhuang
-                and random.random() < 0.35
+                and random.random() < chance
             ):
                 self.mine_tax_active = True
                 self.mine_tax_year = self.year
                 self._append_finance_event(
-                    f"国用大匮，用中官言，遣矿监税使分行天下郡县，"
-                    f"中官衔命四出，商民汹汹。",
-                    notable=True,
-                )
+            fl.mine_tax_start_text(),
+            notable=True,
+        )
             return
         # 在征：岁入稍济而民力吏治两伤
         self.treasury += MINE_TAX_YEARLY_GAIN
@@ -185,8 +202,9 @@ class FinanceMixin:
         if self.treasury >= MINE_TAX_STOP_LEVEL or not quanhuang or not self.ongame:
             self.mine_tax_active = False
             self._append_finance_event(
-                "诏罢各处矿监税使，撤中官还京，商民称庆。", notable=True,
-            )
+            fl.mine_tax_stop_text(),
+            notable=True,
+        )
 
     def charge_war_cost(self, amount):
         """边警剿饷等临时军费（foreign/rebellion 调用，并入当年岁出）。"""
@@ -195,9 +213,7 @@ class FinanceMixin:
     # —— 纪事 ——
 
     def _append_finance_event(self, text, notable=False):
-        time_str = self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        time_str = self.era_time_now()
         entry = {
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",

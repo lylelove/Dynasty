@@ -3,8 +3,9 @@
 import random
 
 from dynasty.models import Person, roll_death_age
+from dynasty import flavor as fl
 
-# 亡国缘由 → 天下大势终笔（结束界面与国史提示词亦取此口径）
+# 亡国缘由 → 天下大势终笔（结束界面亦取此口径）
 _FALL_REASON_TEXT = {
     "天命": "国势倾颓，天命讫尽",
     "绝嗣": "宗庙无主，大统遂绝",
@@ -24,11 +25,8 @@ class DynastyLogicMixin:
         # 开国帝 26 岁登基，终年按史实分布掷取（有周世宗之短祚，亦有明太祖之高寿）；
         # 保底在位 8 年，创业未半即崩殂则戏不成戏
         self.emperor_hp = max(8, roll_death_age() - self.emperor_age)
-        # 能力量表为 1–9；开国帝取满值 9（旧值 10 会导致提示词/界面出现 10/9）
+        # 能力量表为 1–9；开国帝取满值 9（旧值 10 会导致界面出现 10/9）
         self.emperor_ab = 9
-        # 开局快照：供国史提示词「开国皇帝/年号」使用（self.emperor 会随换代变化）
-        self.founder_name = self.emperor
-        self.founder_nianhao = self.yearNumber
 
         # Create first Emperor Person
         emp_person = Person(self.next_pid, self.emperor, "M", self.year - self.emperor_age, None, None, 1)
@@ -36,8 +34,14 @@ class DynastyLogicMixin:
         emp_person.hp = self.emperor_hp
         emp_person.ability = self.emperor_ab
         emp_person.title = "皇帝"
+        # 开国之君亦掷性习（登基即有，与继统诸帝同制）
+        emp_person.traits = fl.roll_emperor_traits()
         self.emperor_zunhao = self.generate_zunhao()
         emp_person.zunhao = self.emperor_zunhao
+        # 开国故事：出身与起兵之地掷定（定鼎序幕弹窗取用；纯风味不入机制）
+        self.founding_origin, self.founding_origin_text = fl.roll_founding_origin()
+        from dynasty.mixins.local_gov import REGIONS
+        self.founding_region = random.choice(REGIONS)
         self._register_person(emp_person)
         self.current_emperor_pid = emp_person.id
         self.next_pid += 1
@@ -59,6 +63,7 @@ class DynastyLogicMixin:
         self.init_court()
         self.init_local_gov()
         self.init_military()
+        self.init_nobility()      # 武备既立，大封功臣（见 mixins/nobility.py）
         self.init_eunuch()
         self.init_exam()
         self.dynasty_function_st()
@@ -139,7 +144,7 @@ class DynastyLogicMixin:
             "emperor_id": self.emperor_id,
             "nianhao": self.yearNumber,
             "jinian": self.jinian,
-            "time": self.d_time or (self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")),
+            "time": self.era_time_now(),
             # 国势四维快照（结算时点之值，供后世图表与史笔取用）
             "dims": {k: round(v, 1) for k, v in (getattr(self, "dims", None) or {}).items()},
         })
@@ -182,7 +187,7 @@ class DynastyLogicMixin:
 
         王朝不止一种死法——国运衰竭（天命）、宗室绝嗣（绝嗣）、
         流贼破京（民变）、胡骑破关（边衅），亡国缘由记入
-        dynasty_fall_reason，供天下大势、结束界面与国史提示词取用。
+        dynasty_fall_reason，供天下大势与结束界面取用。
         由 gamemin_dynasty（国运归零）与 rebellion/foreign（破京破关）调用。
         """
         if self.dynasty_die:
@@ -204,6 +209,16 @@ class DynastyLogicMixin:
                     emp_person.miaohao = self.miaohao
                 self.gamemin_dynasty_change()
             self.ongame = False
+            # 亡国终论：整朝「史臣曰」（编年末笔，结束界面可见）
+            self.event_happened.append({
+                "time": self.era_time_now(),
+                "emperor": self.emperor_zunhao or self.emperor or "",
+                "emperor_id": self.emperor_id,
+                "event": fl.shichen_yu_fall(
+                    self.dynasty, self.dynasty_age, len(self.listjson),
+                    self.dynasty_fall_reason,
+                ),
+            })
             self.show_end_game_dialog()
 
     def gamemin_dynasty_change(self):
@@ -220,37 +235,10 @@ class DynastyLogicMixin:
     def dynasty_function_st(self):
         if self.dynasty_die:
             return  # 亡国终笔（_dynasty_collapse 所记）不再覆写
-        if self.dynasty_hp >= 90:
-            if self.emperor_ab >= 8:
-                self.dynasty_st = "开元盛世，万国来朝"
-            else:
-                self.dynasty_st = "国泰民安，海晏河清"
-        elif self.dynasty_hp >= 80:
-            if self.emperor_ab >= 6:
-                self.dynasty_st = "风调雨顺，百业兴旺"
-            else:
-                self.dynasty_st = "天下承平，守成之局"
-        elif self.dynasty_hp >= 60:
-            if self.emperor_ab >= 7:
-                self.dynasty_st = "中兴在望，奋发图强"
-            elif self.emperor_ab <= 4:
-                self.dynasty_st = "外强中干，隐患暗生"
-            else:
-                self.dynasty_st = "差强人意，平平无奇"
-        elif self.dynasty_hp >= 40:
-            if self.emperor_ab >= 8:
-                self.dynasty_st = "励精图治，力挽狂澜"
-            else:
-                self.dynasty_st = "山雨欲来，动荡不安"
-        elif self.dynasty_hp >= 20:
-            if self.emperor_ab >= 9:
-                self.dynasty_st = "独木难支，夕阳无限"
-            else:
-                self.dynasty_st = "风雨飘摇，国势倾颓"
-        elif self.dynasty_hp >= 10:
-            self.dynasty_st = "不绝如缕，大厦将倾"
-        else:
-            self.dynasty_st = "亡国之兆，日暮途穷"
+        self.dynasty_st = fl.dynasty_state_text(
+            self.dynasty_hp, self.emperor_ab,
+            getattr(self, "emperor_reclusive", False),
+        )
 
     def dio2(self):
         self.dynasty_die = False
@@ -266,6 +254,7 @@ class DynastyLogicMixin:
         self.dynasty_input.setText("")
         self.emperor_input.setText("")
         self.year_number_input.setText("")
+        self.update_start_meaning_hint()
         if self.zibei_options:
             self.zibei_combo.setCurrentIndex(0)
 

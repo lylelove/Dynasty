@@ -8,7 +8,7 @@
 沿用现有 mixin 模式：新增 `dynasty/mixins/court.py::CourtMixin`。朝臣用独立的轻量
 `Minister` 类（**不**复用 `Person`——朝臣无父系/爵位/子嗣，混入 `self.people` 会污染
 宗亲树、prune 与继承逻辑）。国运公式加一个小的「相辅」修正项。UI 追加第 6 个
-「朝廷」Tab。国史提示词新增【五、宰辅】节。
+「朝廷」Tab。
 
 ## Step 1 — Minister 模型（dynasty/models.py）
 
@@ -75,7 +75,7 @@ self.shoufu_history = []     # [{name, ability, start_year, end_year, exit}]
      致仕「首辅○○乞骸骨，累疏获准，赐驰驿归里」；名臣入阁（ability≥8）
      「○○以才望入阁预机务，时论许为名臣」。
    - 事件 dict 照抄 `event_happen()` 结构（含 `emperor_id`）append 到
-     `event_happened`——自动流入纪事表、结束弹窗和国史提示词。
+     `event_happened`——自动流入纪事表与结束弹窗。
 
 **调用位置**：`app.py::gamemin()` 中放在 `gamemin_family_shihao_titles()` 之后、
 `prune_unimportant_people()` 之前（在亡国 return 之后、必须在 `event_happen()`
@@ -109,23 +109,9 @@ V2 扩展点（只留注释）：`emperor_ab<=3 且首辅 ability>=8` 的权臣�
 - `update_ui()` 末尾节流刷新：`tab_idx == 5 or year % 5 == 0` 时 `update_court_ui()`。
 - QSS 无需新增（通用 QTableWidget 样式已覆盖）。
 
-## Step 7 — 国史提示词（history_prompt.py）
-
-1. 新增 `_build_court_section(lines)`，照抄 `_build_fief_section` 模式（getattr 守护、
-   空表 return），在 `_build_fief_section` 之后调用：
-
-   ```
-   【五、宰辅（选用素材：可附「宰辅列传」，亦可在各帝本纪中带出）】
-   首辅○○○（材具：明察，某年拜相，在任 N 年，卒于任/致仕）
-   （当朝首辅○○○，在任 M 年——尚未盖棺，勿写其结局。）
-   ```
-
-   复用 `_ability_label()`；超 12 任中段节略（类常量 `_PROMPT_SHOUFU_MAX = 12`）。
-2. 更新约束第 2 条（约 429 行）：朝臣以【五、宰辅】所列为准，可另虚构中下层官吏。
-
 ## Step 8 — 实施顺序与验证
 
-顺序：models → naming → state/重置/gamestart → court.py+挂载 → 国运项 → UI → 提示词。
+顺序：models → naming → state/重置/gamestart → court.py+挂载 → 国运项 → UI。
 
 验证：
 - `QT_QPA_PLATFORM=offscreen python test_run.py` headless 跑到亡国；建议追加断言：

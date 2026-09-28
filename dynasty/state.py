@@ -43,14 +43,14 @@ class GameStateMixin:
             {"time": "", "event": "风调雨顺，五谷丰登。", "emperor_hp_change": 1, "dynasty_hp_change": 3},
             {"time": "", "event": "天降祥瑞，国泰民安。", "emperor_hp_change": 1, "dynasty_hp_change": 4},
             {"time": "", "event": "边关大捷，扬威海外。", "emperor_hp_change": 1, "dynasty_hp_change": 5},
-            {"time": "", "event": "大兴土木，修建宫殿，劳民伤财。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
-            {"time": "", "event": "黄河决堤，流民遍野，民不聊生。", "emperor_hp_change": -1, "dynasty_hp_change": -6},
-            {"time": "", "event": "地方叛乱，朝野震动。", "emperor_hp_change": -1, "dynasty_hp_change": -5},
+            {"time": "", "event": "大兴土木，营建{宫}，采木于{省}，劳民伤财。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
+            {"time": "", "event": "黄河决堤，{府}漂没田庐无算，流民遍野，民不聊生。", "emperor_hp_change": -1, "dynasty_hp_change": -6},
+            {"time": "", "event": "地方叛乱起于{省}，戕官围城，朝野震动。", "emperor_hp_change": -1, "dynasty_hp_change": -5},
             {"time": "", "event": "后宫干政，朝政混乱。", "emperor_hp_change": -2, "dynasty_hp_change": -3},
-            {"time": "", "event": "宦官专权，陷害忠良。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
-            {"time": "", "event": "外敌入侵，边患严重。", "emperor_hp_change": -1, "dynasty_hp_change": -7},
+            {"time": "", "event": "宦官专权，构陷{名臣}下狱，忠良切齿。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
+            {"time": "", "event": "外敌入侵，虏骑连犯{省}边堡，边患日棘。", "emperor_hp_change": -1, "dynasty_hp_change": -7},
             {"time": "", "event": "减免赋税，与民休息。", "emperor_hp_change": 0, "dynasty_hp_change": 4},
-            {"time": "", "event": "瘟疫横行，十室九空。", "emperor_hp_change": -2, "dynasty_hp_change": -6},
+            {"time": "", "event": "瘟疫横行，{府}十室九空，道殣相望。", "emperor_hp_change": -2, "dynasty_hp_change": -6},
             {"time": "", "event": "藩镇割据，听调不听宣。", "emperor_hp_change": -1, "dynasty_hp_change": -5},
             {"time": "", "event": "皇帝沉迷声色，不理朝政。", "emperor_hp_change": -2, "dynasty_hp_change": -4},
             {"time": "", "event": "修建水利，造福百姓。", "emperor_hp_change": 0, "dynasty_hp_change": 3},
@@ -61,13 +61,13 @@ class GameStateMixin:
             {"time": "", "event": "连年干旱，颗粒无收。", "emperor_hp_change": -1, "dynasty_hp_change": -5},
             # 朝政与制度：以具体政务体现治国取舍
             {"time": "", "event": "宰相裁并冗员，三省奏议渐趋精简。", "emperor_hp_change": 0, "dynasty_hp_change": 3},
-            {"time": "", "event": "御史台纠弹权贵，数名勋戚罢官归第。", "emperor_hp_change": -1, "dynasty_hp_change": 2},
+            {"time": "", "event": "御史台纠弹权贵，{名臣}严劾{尚书}，数名勋戚罢官归第。", "emperor_hp_change": -1, "dynasty_hp_change": 2},
             {"time": "", "event": "新法骤行，朝臣分为两党，诏令数度反复。", "emperor_hp_change": -2, "dynasty_hp_change": -4},
             {"time": "", "event": "内帑赈济京畿，百官称颂天子恤民。", "emperor_hp_change": 1, "dynasty_hp_change": 3},
-            {"time": "", "event": "盐铁专卖弊案发，地方豪商与官吏相互遮掩。", "emperor_hp_change": -1, "dynasty_hp_change": -3},
+            {"time": "", "event": "盐铁专卖弊案发于{省}，地方豪商与官吏相互遮掩。", "emperor_hp_change": -1, "dynasty_hp_change": -3},
             # 民生与经济：丰歉、漕运和市舶带来的连锁影响
-            {"time": "", "event": "漕渠淤塞，江南粮船滞留数月，京师米价腾贵。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
-            {"time": "", "event": "常平仓开仓平粜，灾区饥民得以度过春荒。", "emperor_hp_change": 0, "dynasty_hp_change": 4},
+            {"time": "", "event": "漕渠淤塞，粮船滞留{府}数月，京师米价腾贵。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
+            {"time": "", "event": "常平仓开仓平粜于{府}，灾区饥民得以度过春荒。", "emperor_hp_change": 0, "dynasty_hp_change": 4},
             {"time": "", "event": "市舶司迎来海舶，香药珠玉入市，关税大增。", "emperor_hp_change": 0, "dynasty_hp_change": 4},
             {"time": "", "event": "关中蝗灾蔽日，百姓驱蝗入河，仍损秋收。", "emperor_hp_change": -1, "dynasty_hp_change": -5},
             {"time": "", "event": "郡县丈量田亩，隐户隐田渐次登记入籍。", "emperor_hp_change": -1, "dynasty_hp_change": 3},
@@ -78,7 +78,7 @@ class GameStateMixin:
             {"time": "", "event": "西域诸国遣使入朝，献胡旋舞与汗血宝马。", "emperor_hp_change": 1, "dynasty_hp_change": 3},
             {"time": "", "event": "岭南瘴疠阻断驿路，征南军粮转运几近断绝。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
             {"time": "", "event": "边将轻骑深入敌境，虽获首级甚众，亦折损精锐。", "emperor_hp_change": -1, "dynasty_hp_change": -2},
-            # 宗室、礼制与文化：为纪事和国史提示词提供人物化钩子
+            # 宗室、礼制与文化：为纪事提供人物化钩子
             {"time": "", "event": "太子释奠国学，亲临讲席，士林以为储君知礼。", "emperor_hp_change": 1, "dynasty_hp_change": 3},
             {"time": "", "event": "宗室蕃衍，岁禄浩繁，有司请裁将军中尉禄米。", "emperor_hp_change": -1, "dynasty_hp_change": 2},
             {"time": "", "event": "礼官议定郊祀新仪，旧贵族与新进士人争论不休。", "emperor_hp_change": 0, "dynasty_hp_change": 1},
@@ -88,9 +88,35 @@ class GameStateMixin:
             # 灾异与社会：保留可被改元机制捕捉的重大冲击
             {"time": "", "event": "京师地动，城垣多处倾圮，百姓夜宿空地。", "emperor_hp_change": -1, "dynasty_hp_change": -6},
             {"time": "", "event": "宫城失火，延烧左藏库，典籍与帑银俱有损失。", "emperor_hp_change": -2, "dynasty_hp_change": -5},
-            {"time": "", "event": "民间结社聚众抗税，郡守开仓安抚后事态稍平。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
+            {"time": "", "event": "民间结社聚众抗税于{省}，郡守开仓安抚，事态稍平。", "emperor_hp_change": -1, "dynasty_hp_change": -4},
             {"time": "", "event": "名医献治疫方，太医院编成《时气要略》颁行诸道。", "emperor_hp_change": 1, "dynasty_hp_change": 4},
             {"time": "", "event": "流寇余部转掠江淮，州县闭城自守，商旅断绝。", "emperor_hp_change": -1, "dynasty_hp_change": -6},
+            # 风味化：钩真实人物/政区/朋党（槽位逐年解析，见 flavor.resolve_slots）
+            {"time": "", "event": "御史{名臣}上疏直谏，忤旨，下诏狱，士林讼其冤。", "emperor_hp_change": -1, "dynasty_hp_change": -1,
+             "dim_change": {"吏治": -1}},
+            {"time": "", "event": "{知府}治河筑堤有成，诏嘉奖，进秩一等。", "emperor_hp_change": 0, "dynasty_hp_change": 2,
+             "dim_change": {"吏治": 2}},
+            {"time": "", "event": "{巡抚}开中盐法，商贾辐辏，边储稍充。", "emperor_hp_change": 0, "dynasty_hp_change": 2,
+             "dim_change": {"财赋": 2}},
+            {"time": "", "event": "{亲王}来朝，赐宴便殿，宠赉甚厚而还。", "emperor_hp_change": 0, "dynasty_hp_change": 1},
+            {"time": "", "event": "{尚书}考满，诏加太子少保，恩礼有加。", "emperor_hp_change": 0, "dynasty_hp_change": 1},
+            {"time": "", "event": "{党}之讼又起，言路各为其主，是非蜂起。", "emperor_hp_change": -1, "dynasty_hp_change": -2,
+             "dim_change": {"吏治": -2}},
+            {"time": "", "event": "边将{将}献俘阙下，帝御楼受之，赏赉有差。", "emperor_hp_change": 1, "dynasty_hp_change": 2,
+             "dim_change": {"军备": 2}},
+            {"time": "", "event": "{府}进瑞麦，一茎双穗，诏付史馆。", "emperor_hp_change": 0, "dynasty_hp_change": 1,
+             "dim_change": {"民力": 1}},
+            {"time": "", "event": "皇子出阁就学，儒臣进讲于文华殿，上临视焉。", "emperor_hp_change": 1, "dynasty_hp_change": 2},
+            {"time": "", "event": "{尚书}知贡举，所得士一时称盛，朝野谓之得人。", "emperor_hp_change": 0, "dynasty_hp_change": 1,
+             "dim_change": {"吏治": 1}},
+            {"time": "", "event": "中宫{妃}亲蚕于北郊，命妇从祀，礼也。", "emperor_hp_change": 1, "dynasty_hp_change": 1},
+            {"time": "", "event": "{将}大阅边兵于{省}，旌旗蔽野，虏不敢近塞。", "emperor_hp_change": 1, "dynasty_hp_change": 2,
+             "dim_change": {"军备": 2}},
+            {"time": "", "event": "{知府}建社学，延师儒以教民间子弟，风化渐兴。", "emperor_hp_change": 0, "dynasty_hp_change": 1,
+             "dim_change": {"吏治": 1, "民力": 1}},
+            {"time": "", "event": "{渠帅}伪降复叛，袭陷{府}，守臣死之，朝命发兵。", "emperor_hp_change": -1, "dynasty_hp_change": -3,
+             "dim_change": {"民力": -2, "军备": -1}},
+            {"time": "", "event": "{亲王}献所刻典籍于朝，帝嘉其好文之诚。", "emperor_hp_change": 0, "dynasty_hp_change": 1},
             # ===== 条件事件（国势四维门槛/连锁旗标，见 events.py 与 dimensions.py）=====
             # 键：weight 权重；hp_min/hp_max 国运门槛；dim_min/dim_max 四维门槛
             #（{维名: 阈值}，dim_min 须≥、dim_max 须≤）；set_flag/clear_flag/need_flag 连锁
@@ -206,6 +232,8 @@ STATE_FIELD_DEFAULTS = [
     ("ongame", lambda: True),
     ("emperor_die", lambda: False),
     ("dynasty_die", lambda: False),
+    # 现任储君（册立储君纪事的变更检测，见 succession.update_crown_prince）
+    ("crown_prince_pid", lambda: None),
     ("emperor_id", lambda: 1),
     ("emperor_age", lambda: 0),
     ("emperor_hp", lambda: 0),
@@ -218,9 +246,6 @@ STATE_FIELD_DEFAULTS = [
     # 尊号碎片（在位加号时累加）与上次上号之年（绝对纪年）
     ("emperor_zunhao_frags", list),
     ("zunhao_last_add_year", lambda: 0),
-    # 开局快照（换代后 self.emperor 会变，国史提示词仍用开国信息）
-    ("founder_name", lambda: ""),
-    ("founder_nianhao", lambda: ""),
     ("year", lambda: 0),
     ("listjson", list),
     ("current_emperor_nianhao_history", list),
@@ -234,6 +259,7 @@ STATE_FIELD_DEFAULTS = [
     ("used_emperor_names", list),
     ("used_person_names", set),
     ("used_nianhao", list),
+    ("used_ballads", list),        # 已传之谶谣（一朝不重谣，见 mixins/omen.py）
     ("used_zunhao", list),
     ("used_prince_shihao", set),       # 已授宗室谥（一朝尽量不重谥）
     ("initial_dynasty_hp", lambda: 100),
@@ -262,6 +288,9 @@ STATE_FIELD_DEFAULTS = [
     ("military_officials", list),
     ("military_posts", dict),
     ("used_military_shihao", set),
+    # 功臣封爵（公侯伯，见 mixins/nobility.py）
+    ("used_military_jue_hao", set),    # 已用功臣爵号（一朝不重号）
+    ("military_jue_history", list),    # 封爵账（授晋/承袭/追封/削夺）
 
     # —— 内臣（司礼监/东厂）——
     ("eunuchs", list),
@@ -288,9 +317,14 @@ STATE_FIELD_DEFAULTS = [
 
     # —— 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德 ——
     ("dims", lambda: {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}),
+    # 上岁四维快照（趋势箭头与评语之据，见 dimensions / app.update_dims_ui）
+    ("dims_prev", lambda: {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}),
     ("event_chain_flags", dict),
     ("treasury", lambda: 800.0),
     ("last_fiscal_net", lambda: 0.0),
+    # 岁入岁出快照（国库史笔一行取用；读档旧缺补 0）
+    ("last_fiscal_income", lambda: 0.0),
+    ("last_fiscal_expense", lambda: 0.0),
     ("deficit_years", lambda: 0),
     ("mine_tax_active", lambda: False),
     ("mine_tax_year", lambda: 0),
@@ -314,6 +348,9 @@ STATE_FIELD_DEFAULTS = [
     # 后妃外戚
     ("empress_name", lambda: ""),
     ("consort_names", list),
+    # 妃嫔位号账：[{name, surname, title, favor}]（位号/宠衰，见 harem.py；
+    # consort_names 为其姓名视图，供槽位与生母之选，两表同源同步）
+    ("consorts", list),
     ("dowager_name", lambda: ""),
     ("dowager_alive", lambda: False),
     ("waiqi", list),
@@ -327,6 +364,19 @@ STATE_FIELD_DEFAULTS = [
 
     # —— 亡国缘由（""=未亡；天命/绝嗣/民变/边衅）——
     ("dynasty_fall_reason", lambda: ""),
+
+    # —— 开国故事（定鼎序幕取用；gamestart 掷定，见 dynasty_logic）——
+    ("founding_origin", lambda: ""),      # 出身之目（布衣/将门/世吏/豪强）
+    ("founding_origin_text", lambda: ""), # 出身叙事一句（掷定时成文）
+    ("founding_region", lambda: ""),      # 起兵之地（省名）
+
+    # —— 风味暂存（史笔编排的跨函数传递；见 emperor.py / harem.py）——
+    # 当岁营建之陵名（gamemin_shihao 掷定，崩纪与 _record_emperor 取用）
+    ("_current_ling", lambda: ""),
+    # 当岁「史臣曰」在位总评（崩纪已书，实录存其原文以免重掷异词）
+    ("_last_shichen", lambda: ""),
+    # 求言诏已下之帝（一帝至多一诏，见 emperor._qiuyan_check）
+    ("_qiuyan_emperor_id", lambda: None),
 
     # —— 年度事件快照 ——
     ("event_id", lambda: 0),

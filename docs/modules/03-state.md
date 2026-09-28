@@ -120,3 +120,18 @@
 - 新增字段：`clan_regent_pid` / `clan_regent_emperor_id`（宗室辅政）、
   `steppe_heqin_khan` / `steppe_heqin_year` / `heqin_last_year`（和亲）、
   `_clan_stipend_ratio`（宗禄占岁入之比）。
+
+## V1.90 四期增补
+
+权威表新增：`consorts`（妃嫔位号账 `[{name, surname, title, favor}]`，
+`consort_names` 为其姓名视图，见 [24-harem.md](./24-harem.md)）、
+`_current_ling`（当岁营建之陵名，emperor 崩支编排）、
+`_last_shichen`（「史臣曰」在位总评原文，崩纪与实录共用）、
+`_qiuyan_emperor_id`（求言诏已下之帝，一帝一诏）。
+
+## V1.95 五期增补
+
+权威表新增（开国故事，掷于 `gamestart`，定鼎序幕取用；旧档自动补空）：
+`founding_origin`（出身之目：布衣/将门/世吏/豪强）、
+`founding_origin_text`（出身叙事一句）、
+`founding_region`（起兵之省）。纯风味不入机制，读档随档还原。

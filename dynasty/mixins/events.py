@@ -2,24 +2,30 @@
 """年度随机事件抽取、国祚/天寿影响与改元。"""
 import random
 
+from dynasty import flavor as fl
 from dynasty import nianhao as nh
 
 
 class EventsMixin:
     """年度随机事件抽取、国祚/天寿影响与改元。"""
 
+    def era_time_now(self):
+        """当岁纪时（「贞观三年·丙寅」）：d_time 优先，缺则按现值拼装。"""
+        if self.d_time:
+            return self.d_time
+        return fl.era_time(self.year, self.yearNumber, self.jinian)
+
     def record_person_event(self, text, subject, subject_role="", notable=True, dims=None):
         """绑定具体人物的纪事入口（各系统共用）。
 
         与匿名国家事件相区别：subject 为当事人物姓名（ Princess/首辅/渠帅/
         藩王……），subject_role 为其身份（如「兖州府知府」「秦王」）。
-        天下纪事表只显示 time/emperor/event 三列，subject 字段供史馆检索
-        与国史提示词取材（翻阅「谁在台上」有据可查）。
+        天下纪事表只显示 time/emperor/event 三列，subject 字段供
+        史馆检索（翻阅「谁在台上」有据可查）。
         """
         entry = {
-            "time": self.d_time or (
-                self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-            ),
+            "time": self.era_time_now(),
+            "year": self.year,
             "emperor": self.emperor_zunhao or self.emperor or "",
             "emperor_id": self.emperor_id,
             "event": text,
@@ -35,18 +41,17 @@ class EventsMixin:
     def event_happen(self):
         self.event_id_chose()
 
-        # Determine current year string before possible change
-        if self.jinian == 1:
-            self.d_time = self.yearNumber + "元年"
-        else:
-            self.d_time = self.yearNumber + str(self.jinian) + "年"
+        # 纪时：年号纪年与岁次干支并举（「贞观三年·丙寅」）
+        self.d_time = fl.era_time(self.year, self.yearNumber, self.jinian)
 
-        self.d_event = self.event_list[self.event_id]["event"]
+        # 事件文案解析槽位：钩住真实人物/政区/朋党（flavor.resolve_slots）
+        self.d_event = fl.resolve_slots(self.event_list[self.event_id]["event"], self)
         self.d_event_id = self.event_id
         self.d_emperor = self.emperor_zunhao or self.emperor or ""
 
         event_dict = {
             "time": self.d_time,
+            "year": self.year,
             "emperor": self.d_emperor,
             "emperor_id": self.emperor_id,
             "event": self.d_event,
@@ -68,7 +73,21 @@ class EventsMixin:
         if self.current_emperor_nianhao_history:
             segment_years = self.current_emperor_nianhao_history[-1].get("years", 0)
 
-        if nh.should_gaiyuan(self.data_dynasty_hp_change, segment_years, segment_count):
+        # 大凶灾异之明年（「天变」旗标，见 omen.py），改元祈福概率上浮
+        omen_hint = self.event_chain_flags.pop("天变", False)
+        if omen_hint:
+            # 罪己诏：灾异既臻，帝下诏自责（引其一语入纪事），天意稍回
+            self.dynasty_hp = min(100.0, self.dynasty_hp + 1.0)
+            self.event_happened.append({
+                "time": self.d_time,
+                "emperor": self.d_emperor,
+                "emperor_id": self.emperor_id,
+                "event": fl.zuiji_edict_text(),
+            })
+        if nh.should_gaiyuan(
+            self.data_dynasty_hp_change, segment_years, segment_count,
+            chance_bonus=0.15 if omen_hint else 0.0,
+        ):
             old_name = self.yearNumber
             reason = nh.gaiyuan_reason_from_impact(self.data_dynasty_hp_change)
             self.yearNumber = self.get_unique_nianhao(

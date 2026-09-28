@@ -14,6 +14,7 @@ from dynasty.mixins.court import (
     POST_LIBU_SHANGSHU, POST_SHOUFU, post_display,
 )
 from dynasty.mixins.local_gov import POST_ZHIFU, REGIONS, post_with_seat
+from dynasty import flavor as fl
 
 # 三年一科：开局之年（year=0）为开国，次年初开恩例之科；此后每逢 year % 3 == 1
 EXAM_INTERVAL = 3
@@ -214,6 +215,10 @@ class ExamMixin:
             self.assign_graduation_post(s)
 
         total = TOTAL_MIN + math.floor(random.random() * (TOTAL_MAX - TOTAL_MIN + 1))
+        # 殿试策问：四维最耗处先问，党盛问朋党，承平问礼乐（登科录卷首展示）
+        cewen_theme, cewen_text = fl.exam_cewen(
+            self.dims, len([p for p in self.parties if not p.disbanded_year]),
+        )
         session = {
             "year": self.year,
             "label": exam_ganzhi_label(self.year),
@@ -227,6 +232,8 @@ class ExamMixin:
             "tanhua": tianya[2].name,
             "total": total,
             "note": "恩科" if is_enke else "",
+            "cewen_theme": cewen_theme,
+            "cewen": cewen_text,
             "scholar_ids": [s.id for s in grads],
         }
         self.exam_sessions.append(session)
@@ -234,9 +241,7 @@ class ExamMixin:
         # 纪事：一科一笔，恩科另起缘由；附一甲授职与馆选之命
         enke_txt = "新君嗣位，诏开恩科以示庆成。" if is_enke else ""
         self._append_exam_event(
-            f"{enke_txt}三月，会试天下贡士，{chief_txt}知贡举，取士{total}人；"
-            f"殿试赐{tianya[0].name}进士及第（状元），{tianya[1].name}为榜眼，"
-            f"{tianya[2].name}为探花。状元授翰林院修撰，榜眼、探花俱授编修。"
+            fl.exam_session_text(enke_txt, chief_txt, total, tianya[0].name, tianya[1].name, tianya[2].name),
         )
         shuji_count = sum(
             1 for s in grads if getattr(s, "junior_post", "") == "翰林院庶吉士"
@@ -259,12 +264,10 @@ class ExamMixin:
         self.dynasty_hp = self.dynasty_hp + bonus
 
     def _exam_time_str(self):
-        return self.d_time or (
-            self.yearNumber + ("元年" if self.jinian == 1 else f"{self.jinian}年")
-        )
+        return self.era_time_now()
 
     def _append_exam_event(self, text):
-        """科举纪事：结构与 _append_court_event 一致，流入纪事表与国史提示词。"""
+        """科举纪事：结构与 _append_court_event 一致，流入纪事表。"""
         self.event_happened.append({
             "time": self._exam_time_str(),
             "emperor": self.emperor_zunhao or self.emperor or "",

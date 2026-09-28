@@ -7,6 +7,8 @@ window = DynastyApp()
 
 # Stub out the blocking end-game dialog so this can run headless.
 window.show_end_game_dialog = lambda: None
+# 定鼎序幕同为阻塞弹窗（新开局一现），一并打桩
+window.show_founding_prologue = lambda: None
 
 window.dynasty_input.setText("唐")
 window.emperor_input.setText("李世民")
@@ -151,12 +153,6 @@ for p in ALL_POSTS:
     open_p = [r for r in window.post_history[p] if r["end_year"] is None]
     assert len(open_p) <= 1, f"at most one open term for {p}"
 
-# 国史提示词含宰辅节
-prompt = window.build_history_prompt()
-assert "【五、宰辅（选用素材" in prompt, "history prompt should include 宰辅 section"
-assert any(rec["name"] in prompt for rec in window.shoufu_history), \
-    "宰辅 section should list 首辅 names"
-
 # 朝堂↔地方通道：升迁贬谪共享 ID 池、身份引用一致、贬谪官员就任地方
 mid_set = {m.id for m in window.ministers}
 oid_set = {o.id for o in window.local_officials}
@@ -171,12 +167,9 @@ for o in window.local_officials:
     if o.from_minister_id is not None:
         assert o.from_minister_id not in mid_set, \
             "demoted official's source id should not be a live minister id"
-# 国史提示词含地方治理节
-prompt = window.build_history_prompt()
-assert "【六、地方治理" in prompt, "history prompt should include 地方治理 section"
 
 # 地方官：5 总督 + 两京一十三省各席常满（两京不设藩臬）、知府必系具体府名、
-# 避国姓、资历达标、谥号合理、国史含地方节
+# 避国姓、资历达标、谥号合理
 from dynasty.mixins.local_gov import (
     REGIONS, PROVINCES, CAPITAL_REGIONS, ZONGDU_AREAS, POST_ZONGDU, POST_XUNFU,
     POST_BUZHENGSHI, POST_ANCHASHI, POST_ZHIFU, POST_FUYIN, REGION_FU, CAPITAL_FU,
@@ -299,10 +292,6 @@ for key, recs in window.local_post_history.items():
         assert k2[0] != key[0], f"{rec['name']} 调任未出省（{key} -> {k2}）"
         assert k2[1] == key[1], f"{rec['name']} 调任变了官职（{key} -> {k2}）"
 
-# 国史提示词含地方治理节
-prompt = window.build_history_prompt()
-assert "【六、地方治理" in prompt, "history prompt should include 地方治理 section"
-
 # 科第渐盛：有科第出身者初仕年必为某科之年；开国之初荐举为主，
 # 王朝中后期入仕的文官大多有科第出身（散进士回溯，见 exam.py）
 session_years = {s["year"] for s in window.exam_sessions}
@@ -388,9 +377,68 @@ for key, recs in window.military_post_history.items():
             person = window.resolve_official_anywhere(rec.get("mid"))
             assert person is not None and person.shihao, \
                 f"战殁将领 {rec['name']} 应有追谥"
-# 国史提示词含武臣节
-prompt = window.build_history_prompt()
-assert "【七、武臣" in prompt, "history prompt should include 武臣 section"
+
+# 功臣封爵：开国大封、封爵账完整、爵等上限、在世爵号不重、爵禄入度支
+from dynasty.mixins.nobility import (
+    JUE_RANK_NAMES, JUE_CAP, JUE_STIPEND_BY_RANK, military_jue_display,
+)
+assert window.military_jue_history, "封爵账应有记录（开国大封）"
+founder_recs = [r for r in window.military_jue_history if r["start_year"] == 0]
+assert len(founder_recs) == 12, f"开国应封 12 员（公3侯5伯4），实为 {len(founder_recs)}"
+for rec in window.military_jue_history:
+    assert rec["rank"] in JUE_RANK_NAMES and rec["hao"], f"封爵账字段异常: {rec}"
+    assert rec["end_year"] is None or rec["end_year"] >= rec["start_year"], \
+        f"封爵账年序倒置: {rec}"
+    assert window.get_military_by_id(rec["mid"]) is not None, \
+        f"封爵账 mid {rec['mid']} 无法反查"
+alive_jue = window.alive_jue_holders()
+assert alive_jue, "长局应有在世勋臣"
+from collections import Counter as _Counter
+_jue_cnt = _Counter(w.jue_rank for w in alive_jue)
+for _r, _cap in JUE_CAP.items():
+    assert _jue_cnt.get(_r, 0) <= _cap, f"爵等 {_r} 超上限（{_jue_cnt.get(_r, 0)} > {_cap}）"
+_jue_haos = [w.jue_hao for w in alive_jue]
+assert len(_jue_haos) == len(set(_jue_haos)), "在世勋臣爵号重复"
+for w in alive_jue:
+    assert military_jue_display(w).endswith(JUE_RANK_NAMES[w.jue_rank]), \
+        f"爵名拼接异常: {military_jue_display(w)}"
+    # 世袭者皆开国血脉（首封之年为开局年）；流爵不传袭
+    assert isinstance(w.jue_hereditary, bool)
+# 爵谥并载：身后闭账者谥入封爵账；勋臣之谥从优（不获次等谥）；爵谥合称成式
+from dynasty.mixins.nobility import military_jue_title_display
+for rec in window.military_jue_history:
+    if rec.get("end_reason") in ("卒", "卒，子袭", "追封"):
+        _w = window.get_military_by_id(rec["mid"])
+        assert rec.get("shihao") == (_w.shihao if _w else ""), \
+            f"封爵账未并谥入账: {rec}"
+for w in window.military_officials:
+    if w.jue_rank and not w.is_alive and w.shihao:
+        assert w.shihao in set(WU_SHIHAO_TOP + WU_SHIHAO_COMMON), \
+            f"勋臣谥应从优: {w.name} 谥{w.shihao}"
+        _merged = military_jue_title_display(w)
+        assert w.shihao in _merged and _merged.endswith(JUE_RANK_NAMES[w.jue_rank]), \
+            f"爵谥合称异常: {_merged}"
+_jue_stipend = sum(
+    JUE_STIPEND_BY_RANK.get(w.jue_rank, 0.0)
+    for w in window.military_officials if w.is_alive and w.jue_rank
+)
+_pending_war = getattr(window, "_war_cost_this_year", 0.0)   # 试算不改当年度军费
+assert window._fiscal_expense() >= _jue_stipend, "勋臣爵禄应入岁出"
+window._war_cost_this_year = _pending_war
+# 武备页 UI：勋臣世爵表与花名册爵位列（离屏构建不崩）
+window.update_military_ui()
+assert window.jue_table.rowCount() == len(alive_jue), \
+    f"勋臣世爵表行数 {window.jue_table.rowCount()} 与在世勋臣 {len(alive_jue)} 不符"
+assert window.military_table.columnCount() == 8, "花名册应有爵位列"
+# 详情弹窗（含封爵沿革段）与历代勋臣录：exec 打桩防阻塞
+from PySide6.QtWidgets import QDialog as _QDialog
+_orig_exec = _QDialog.exec
+_QDialog.exec = lambda self: 0
+try:
+    window.show_military_detail_dialog(alive_jue[0].id)
+    window.show_jue_history_dialog()
+finally:
+    _QDialog.exec = _orig_exec
 
 # 内臣：司礼监掌印一、秉笔二、东厂一常满；无谥号；ID 与文武官不冲突
 from dynasty.mixins.eunuch import (
@@ -494,11 +542,6 @@ assert not (sid_set & mid_set) and not (sid_set & oid_set) \
 # 开科纪事入天下纪事
 assert any("知贡举" in e.get("event", "") for e in events), \
     "chronicle should record exam sessions"
-# 国史提示词含科举节
-prompt = window.build_history_prompt()
-assert "【八、科举" in prompt, "history prompt should include 科举 section"
-assert any(sess["zhuangyuan"] in prompt for sess in window.exam_sessions[-4:]), \
-    "科举 section should list recent 状元 names"
 
 # —— 初等官职与履历（career.py）：及第即授职、考满升转、释褐携带履历 ——
 from dynasty.mixins.career import (
@@ -641,6 +684,40 @@ for p in window.parties:
         assert lh[-1]["end_reason"] == "党散"
     elif p.leader_id is not None:
         assert lh[-1]["end_year"] is None, "active leader term should stay open"
+# 纪事人物账（党争页人名可点之据）：涉及人物均可反查、其名见于文本，
+# 且链接渲染确有产出；无人物的纪事（如党散套话）不落账
+_party_people_events = 0
+for ev in window.party_events:
+    for pe in ev.get("people", []):
+        _obj = window.resolve_official_anywhere(pe["id"])
+        assert _obj is not None and _obj.name == pe["name"], \
+            f"party event person {pe} should resolve to a roster official"
+        assert pe["name"] in ev["event"], \
+            f"person {pe['name']} should appear in event text"
+    if ev.get("people"):
+        _party_people_events += 1
+        _ev_html = window._linkify_names_html(
+            ev.get("event", ""), ev.get("people"), ev.get("year"))
+        assert "<a href=" in _ev_html, "people-bearing event should render links"
+assert _party_people_events or window.year < PARTY_FIRST_YEAR + 40, \
+    "long-running dynasty should record people on party events"
+# 旧档兜底：剥去 people 账后链接渲染不崩，人名仍可自名录反查命中
+_ev0 = next((e for e in window.party_events if e.get("people")), None)
+if _ev0 is not None:
+    _legacy = dict(_ev0, people=None)
+    _legacy_html = window._linkify_names_html(
+        _legacy["event"], None, _legacy.get("year"))
+    assert "<a href=" in _legacy_html, "legacy event should still linkify via roster lookup"
+# 党争页 UI 与党派详情弹窗：构建不崩（弹窗 exec 打桩防阻塞）
+from PySide6.QtWidgets import QDialog
+window.update_party_ui()
+if window.parties:
+    _orig_exec = QDialog.exec
+    QDialog.exec = lambda self: 0
+    try:
+        window.show_party_detail_dialog(window.parties[0].id)
+    finally:
+        QDialog.exec = _orig_exec
 # 势力轨迹：每年一点、年序无重，起于立党、终于党散之年/今年；党散岁末势归零
 for p in window.parties:
     ph = p.power_history
@@ -684,12 +761,6 @@ assert any(
     ("党" in e.get("event", "") and ("朋" in e["event"] or "狱" in e["event"] or "逐" in e["event"]))
     for e in events
 ) or not window.parties, "chronicle should record notable party strife"
-# 国史提示词含朋党节
-if window.parties:
-    prompt = window.build_history_prompt()
-    assert "【九、朋党" in prompt, "history prompt should include 朋党 section"
-    assert any(p.name in prompt for p in window.parties), \
-        "朋党 section should list party names"
 
 # ===== 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德（V1.50 新系统）=====
 from dynasty.mixins.dimensions import DIM_NAMES, DIM_BASE, DIM_FORTUNE_FACTORS
@@ -770,15 +841,10 @@ assert all(
     for p in window.parties
 )
 
-# 亡国缘由与国史提示词
+# 亡国缘由口径
 if window.dynasty_die:
     assert window.dynasty_fall_reason in {"天命", "绝嗣", "民变", "边衅"}, \
         f"unknown fall reason {window.dynasty_fall_reason!r}"
-    prompt = window.build_history_prompt()
-    assert "亡国缘由" in prompt, "history prompt should state the fall reason"
-if window.rebels or window.steppe_khan:
-    prompt = window.build_history_prompt()
-    assert "【十、流寇与边患" in prompt, "history prompt should include crisis section"
 
 print(f"Passed: ran to year {window.year}, dynasty "
       f"{'ended' if window.dynasty_die else 'still standing'}, "
@@ -816,6 +882,8 @@ assert window.military_officials == [] and window.military_posts == {}, \
 assert all(window.military_post_history.get(k) == [] for k in window.military_post_history), \
     "restart should clear all military post histories"
 assert window.used_military_shihao == set(), "restart should reset military shihao bookkeeping"
+assert window.military_jue_history == [] and window.used_military_jue_hao == set(), \
+    "restart should reset jue bookkeeping"
 # 重开路径：内臣清空
 assert window.eunuchs == [] and window.eunuch_posts == {}, \
     "restart should reset the eunuch system"
@@ -989,6 +1057,8 @@ _v160_state_fields = {
     "steppe_heqin_khan", "steppe_heqin_year", "heqin_last_year",
     "clan_regent_pid", "clan_regent_emperor_id", "_clan_stipend_ratio",
     "_clan_stipend_total",
+    # V1.80（功臣封爵）状态字段：v1 旧档一并剥除，验证自动补默认
+    "military_jue_history", "used_military_jue_hao",
 }
 old_payload["attrs"] = {
     k: v for k, v in old_payload["attrs"].items() if k not in _v160_state_fields
@@ -1002,6 +1072,10 @@ _v170_fields = {
     "LocalOfficial": ("junior_terms", "origin"),
     "Scholar": ("junior_post", "junior_province", "junior_since_year", "junior_terms"),
 }
+# V1.80（功臣封爵）对象字段
+_v180_fields = {
+    "MilitaryOfficial": ("jue_rank", "jue_hao", "jue_year", "jue_hereditary"),
+}
 for od in old_payload["objs"]:
     if od["cls"] in ("Minister", "LocalOfficial"):
         od["f"].pop("ambition", None)
@@ -1010,6 +1084,9 @@ for od in old_payload["objs"]:
             od["f"].pop(fn, None)
     elif od["cls"] == "Scholar":
         for fn in _v170_fields["Scholar"]:
+            od["f"].pop(fn, None)
+    elif od["cls"] == "MilitaryOfficial":
+        for fn in _v180_fields["MilitaryOfficial"]:
             od["f"].pop(fn, None)
     elif od["cls"] == "Person":
         for fn in _v160_person_fields:
@@ -1032,6 +1109,11 @@ for s in window.scholars:
 for p in window.people:
     assert hasattr(p, "female_rank") and p.female_rank in (0, 1, 2, 3)
     assert isinstance(getattr(p, "is_diborn", False), bool)
+# V1.80 旧档迁移：武臣爵位字段补默认（无爵），封爵账补空
+assert window.military_jue_history == [] and window.used_military_jue_hao == set()
+for w in window.military_officials:
+    assert getattr(w, "jue_rank", None) == 0, "旧档武臣应补无爵默认"
+    assert getattr(w, "jue_hao", "") == "" and getattr(w, "jue_hereditary", False) is False
 window.gamemin()  # 迁移后继续演化一年不崩
 print("V1.60 systems OK: 女性宗室 %d（受封 %d）、旧档迁移补默认值通过"
       % (len(females), sum(1 for p in females if p.female_rank)))
