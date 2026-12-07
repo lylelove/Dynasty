@@ -72,6 +72,31 @@ class NamingMixin:
             return ""
         return random.choice(pool)
 
+    def _iter_zunhao_combinations(self):
+        """惰性枚举合法的天命首段 + 功德段组合，最多六段。"""
+        first_pool = list(dict.fromkeys(
+            self.zunhao_theme_pools.get("tianming", [])
+        ))
+        merit_pool = list(dict.fromkeys(
+            fragment
+            for theme in self.zunhao_merit_themes
+            for fragment in self.zunhao_theme_pools.get(theme, [])
+        ))
+
+        def extend(prefix, remaining):
+            if not remaining:
+                yield list(prefix)
+                return
+            for fragment in merit_pool:
+                if fragment not in prefix:
+                    prefix.append(fragment)
+                    yield from extend(prefix, remaining - 1)
+                    prefix.pop()
+
+        for first in first_pool:
+            for segment_count in range(2, self.ZUNHAO_MAX_SEGMENTS + 1):
+                yield from extend([first], segment_count - 1)
+
     def generate_zunhao(self):
         """登基初上尊号：天命一段 + 功德一段，如「应天神武皇帝」。
 
@@ -110,7 +135,16 @@ class NamingMixin:
                     break
 
         if candidate_frags is None:
-            candidate_frags = ["应天", "光宅"]
+            used_names = set(used)
+            candidate_frags = next(
+                (frags for frags in self._iter_zunhao_combinations()
+                 if self._zunhao_full(frags) not in used_names),
+                None,
+            )
+            if candidate_frags is None:
+                # Preserve the string-returning contract without registering an
+                # invalid duplicate when the finite six-segment space is truly full.
+                raise RuntimeError("all legal emperor honorifics have been used")
 
         self.emperor_zunhao_frags = candidate_frags
         # 记加号年（绝对纪年；jinian 改元会归一，不可用）

@@ -62,6 +62,10 @@ JUE_WAR_CHANCE = 0.30
 JUE_CAP = {JUE_GONG: 3, JUE_HOU: 6, JUE_BO: 10}
 # 开国大封之数（如明初六公故事，开局即有勋臣当国）
 JUE_FOUNDER_COUNTS = {JUE_GONG: 3, JUE_HOU: 5, JUE_BO: 4}
+# 罪废削爵不得超过授爵人数的五分之一。开局必有十二名功臣受封；旧档
+# 或小型模拟局也以此为最低分母，避免首个罪案就被算作“百分之百削爵”。
+JUE_STRIP_MAX_SHARE = 0.20
+JUE_STRIP_MIN_DENOMINATOR = sum(JUE_FOUNDER_COUNTS.values())
 
 # 爵禄（万两/人·年）：公五千石、侯千五百石、伯千石，折算同宗禄之例
 JUE_STIPEND_BY_RANK = {JUE_GONG: 4.0, JUE_HOU: 1.2, JUE_BO: 0.8}
@@ -269,6 +273,10 @@ class NobilityMixin:
         """
         if w.jue_rank or w.disgraced or not w.is_alive:
             return
+        # 与岁考同计在世爵主（含闲住），不以已故爵主或历史爵账占额。
+        if sum(holder.is_alive and holder.jue_rank == JUE_BO
+               for holder in self.military_officials) >= JUE_CAP[JUE_BO]:
+            return
         if w.merit < JUE_WAR_MERIT or random.random() >= JUE_WAR_CHANCE:
             return
         self._grant_military_jue(w, JUE_BO, "边功")
@@ -311,14 +319,38 @@ class NobilityMixin:
 
     # —— 罪废削爵 ——
 
+    def _military_jue_strip_quota_available(self, w):
+        """按曾受爵的不同武将计配额；晋爵不会重复扩大分母。"""
+        history = list(getattr(self, "military_jue_history", None) or [])
+        awardees = {
+            rec.get("mid") for rec in history if rec.get("mid") is not None
+        }
+        awardees.update(
+            holder.id for holder in getattr(self, "military_officials", [])
+            if getattr(holder, "jue_rank", 0)
+        )
+        total_awards = max(
+            JUE_STRIP_MIN_DENOMINATOR,
+            len(awardees),
+        )
+        stripped_ids = {
+            rec.get("mid") for rec in history
+            if rec.get("mid") is not None and rec.get("end_reason") == "削爵"
+        }
+        return len(stripped_ids | {w.id}) <= math.floor(
+            total_awards * JUE_STRIP_MAX_SHARE + 1e-9
+        )
+
     def _military_jue_strip(self, w):
         """罪废夺爵：国法所加，爵亦随之（账目以「削爵」闭之）。
 
         由 military._remove_military_official 罪废分支调用；
-        赐死/伏诛等罪死亦经此夺爵。
+        赐死/伏诛等罪死亦经此夺爵。削爵总量受授爵人数两成之限。
         """
         if not w.jue_rank:
-            return
+            return False
+        if not self._military_jue_strip_quota_available(w):
+            return False
         display = military_jue_display(w)
         self._close_jue_record(w, "削爵")
         w.jue_rank = 0
@@ -329,11 +361,12 @@ class NobilityMixin:
         self._append_military_event(
             f"{display}{w.name}坐罪夺爵。{fl.jue_strip_note()}"
         )
+        return True
 
     # —— 世爵承袭 ——
 
     def _military_jue_on_death(self, w, exit_reason):
-        """爵主身故之分野：罪死夺爵；世爵者子承；流爵则账闭而爵除。
+        """爵主身故之分野：罪死按削爵配额处理；世爵子承；流爵止其身。
 
         由 military._remove_military_official 身故分支调用（谥先于追封
         已授，故此处可并谥入纪）。
@@ -341,7 +374,10 @@ class NobilityMixin:
         if not w.jue_rank:
             return
         if exit_reason in ("赐死", "伏诛"):
-            self._military_jue_strip(w)
+            # 配额已尽时不再扩大削爵比例，依世爵承袭闭合旧人的爵账。
+            # 仍有配额时，罪死照例削爵且不立嗣。
+            if not self._military_jue_strip(w):
+                self._military_jue_inherit(w)
             return
         if not w.jue_hereditary:
             # 流爵止其身：账目闭之，并谥入纪（勋臣之卒例得书谥）
@@ -356,8 +392,8 @@ class NobilityMixin:
     def _military_jue_inherit(self, w):
         """世爵承袭：子入武册冠带闲住（遇缺起复），爵号世袭罔替。
 
-        袭爵者承父姓另取名，身份账（person_ids）与父合并——
-        历任反查（get_military_career）遂贯父子为一门。
+        袭爵者承父姓另取名，身份账（person_ids）与父合并以追溯世爵家系；
+        军旅履历和生平纪事仍按个人 id 展示。
         """
         rank, hao = w.jue_rank, w.jue_hao
         self._close_jue_record(w, "卒，子袭")
@@ -366,15 +402,16 @@ class NobilityMixin:
             surname = random.choice(self.tang_surnames)
         name = self.generate_full_name(gender="M", surname=surname, use_zibei=False)
         self.register_person_name(name)
-        age = 16 + math.floor(random.random() * 13)
+        # 勋卫子弟自十六岁入伍，承袭时已是有资历的将门武官，方能遇缺授职；
+        # 不再一律以十几岁闲住，导致一代代有爵而无官。
+        age = 34 + math.floor(random.random() * 9)
         heir = MilitaryOfficial(
             self.next_official_id, name, self.year - age, self.year, "", "",
         )
         # 将家余荫：勋卫子弟略娴韬钤
-        heir.ability = min(9, heir.ability + 1)
+        heir.ability = min(9, max(JUE_RECALL_ABILITY, heir.ability + 1))
         heir.age = age
-        # 勋卫子弟年十六入行伍（袭爵之年非行伍之年，年资自入学卫之岁起算，
-        # 起复就任之年资门槛方有着落）
+        # 勋卫子弟年十六入行伍；承袭时已积累足供低阶武职任用的行伍年资。
         heir.entry_year = heir.birth_year + 16
         heir.post_since_year = heir.entry_year
         heir.retired = True                # 冠带闲住（未任官职，遇缺起复）
@@ -419,29 +456,25 @@ class NobilityMixin:
 
     def _jue_recall_for_zongbing(self, station):
         """总兵缺：起复勋臣或 None（无堪用者则由军政司另募）。"""
+        return self._jue_recall_for_post(station, POST_ZONGBING)
+
+    def _jue_recall_for_post(self, station, post):
+        """各类武职有缺时，按该职年资起复闲住世爵武臣。"""
         w = self._jue_idle_for_recall(
-            min_service=self._min_career_before_military_post(POST_ZONGBING),
+            min_service=self._min_career_before_military_post(post),
         )
         if w is None:
             return None
-        self._recall_military_jue(w, (station, POST_ZONGBING, 0))
+        self._recall_military_jue(w, (station, post, 0))
         self._append_military_event(
-            f"起复{military_jue_display(w)}{w.name}为{station}总兵，佩印镇守。"
+            f"起复{military_jue_display(w)}{w.name}为"
+            f"{military_post_display(station, post)}，复掌军务。"
         )
         return w
 
     def _jue_recall_for_dudu(self, court):
         """左都督缺：起复勋臣或 None（勋臣掌五府故事）。"""
-        w = self._jue_idle_for_recall(
-            min_service=self._min_career_before_military_post(POST_ZUODUDU),
-        )
-        if w is None:
-            return None
-        self._recall_military_jue(w, (court, POST_ZUODUDU, 0))
-        self._append_military_event(
-            f"起复{military_jue_display(w)}{w.name}掌{court}都督府事。"
-        )
-        return w
+        return self._jue_recall_for_post(court, POST_ZUODUDU)
 
     # —— 查询 ——
 

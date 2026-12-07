@@ -75,15 +75,18 @@ class EventsMixin:
 
         # 大凶灾异之明年（「天变」旗标，见 omen.py），改元祈福概率上浮
         omen_hint = self.event_chain_flags.pop("天变", False)
+        zuiji_event = None
         if omen_hint:
             # 罪己诏：灾异既臻，帝下诏自责（引其一语入纪事），天意稍回
             self.dynasty_hp = min(100.0, self.dynasty_hp + 1.0)
-            self.event_happened.append({
+            zuiji_event = {
                 "time": self.d_time,
+                "year": self.year,
                 "emperor": self.d_emperor,
                 "emperor_id": self.emperor_id,
                 "event": fl.zuiji_edict_text(),
-            })
+            }
+            self.event_happened.append(zuiji_event)
         if nh.should_gaiyuan(
             self.data_dynasty_hp_change, segment_years, segment_count,
             chance_bonus=0.15 if omen_hint else 0.0,
@@ -99,10 +102,14 @@ class EventsMixin:
             self.begin_next_nianhao_segment()
             # 当年即新年号元年；随后 gamemin_emperor 会 jinian+=1 → 次年=二年
             self.jinian = 1
-            self.d_time = self.yearNumber + "元年"
+            self.d_time = fl.era_time(self.year, self.yearNumber, self.jinian)
+            # 仅统一本次事件及其罪己诏；此前各阶段写出的旧事不回标。
             event_dict["time"] = self.d_time
+            if zuiji_event is not None:
+                zuiji_event["time"] = self.d_time
             change_event = {
                 "time": self.d_time,
+                "year": self.year,
                 "emperor": self.d_emperor,
                 "emperor_id": self.emperor_id,
                 "event": nh.gaiyuan_event_text(old_name, self.yearNumber, self.data_dynasty_hp_change),

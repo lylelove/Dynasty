@@ -335,6 +335,7 @@ class Party:
         # 附阉（阉党）：权宦在位时或拥某党为奥援；权宦败则其党俱散
         self.eunuch_allied = False
         self.eunuch_allied_year = None      # 附阉之年（存殁考据）
+        self.eunuch_patron_id = None        # 原奥援掌印 id；旧档未能确证时不享攻防加成
         # 历任党魁账：[{mid, name, post, start_year, end_year, end_reason}]
         # （end_year None=在任；post 为开账时所居官职，存名不存引用）
         self.leader_history = []

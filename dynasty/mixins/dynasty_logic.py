@@ -136,18 +136,23 @@ class DynastyLogicMixin:
         )
 
     def record_dynasty_hp_history(self):
-        """记录当年国运点位（含在位皇帝与年号），供王朝国运图与纪年还原。"""
-        self.dynasty_hp_history.append({
+        """记录期末国运与四维；同岁只留最终点，不追改往年旧账。"""
+        point = {
             "year": self.year,
             "hp": round(max(0.0, self.dynasty_hp), 2),
             "emperor": self.emperor,
             "emperor_id": self.emperor_id,
             "nianhao": self.yearNumber,
             "jinian": self.jinian,
-            "time": self.era_time_now(),
+            # 年初事件的 d_time 可能仍属先帝/旧号；历史用期末实际号段。
+            "time": fl.era_time(self.year, self.yearNumber, self.jinian),
             # 国势四维快照（结算时点之值，供后世图表与史笔取用）
             "dims": {k: round(v, 1) for k, v in (getattr(self, "dims", None) or {}).items()},
-        })
+        }
+        if self.dynasty_hp_history and self.dynasty_hp_history[-1].get("year") == self.year:
+            self.dynasty_hp_history[-1] = point
+        else:
+            self.dynasty_hp_history.append(point)
 
     def gamemin_dynasty(self):
         if self.dynasty_hp > 0:
@@ -177,7 +182,6 @@ class DynastyLogicMixin:
                 self._reign_mingjun_floor_used = True
 
         self.track_reign_dynasty_fortune()
-        self.record_dynasty_hp_history()
 
         if self.dynasty_hp <= 0:
             self._dynasty_collapse()
@@ -192,10 +196,15 @@ class DynastyLogicMixin:
         """
         if self.dynasty_die:
             return
+        # 破京/破关可在战事阶段直接触发终局；先结清本年军费，再展示终局。
+        self.finish_fiscal_year()
+        self.sync_caifu_from_treasury()
         self.dynasty_die = True
         self.dynasty_hp = 0
         self.dynasty_fall_reason = reason
         self.dynasty_st = _FALL_REASON_TEXT.get(reason, "国势倾颓，天命讫尽")
+        # 末账及财赋已定，且 hp 已归零；必须先落点再允许终局回调重开。
+        self.record_dynasty_hp_history()
         if self.ongame:
             if not self.emperor_die:
                 self.gamemin_shihao()

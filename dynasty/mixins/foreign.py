@@ -54,6 +54,9 @@ class ForeignMixin:
         self._heqin_check()
         self._steppe_raid_check()
         self._steppe_breach_check()
+        # 破关已完成终局与终论，勿在结束展示后继续改动亡国之年的状态。
+        if self.dynasty_die:
+            return
         self._wokou_yearly()
         self._tributary_flavor()
 
@@ -134,6 +137,10 @@ class ForeignMixin:
             return
 
         is_imperial = princess.female_rank == 1
+        if not is_imperial:
+            # 宗女和亲实授公主，保留原封号；本年授爵阶段已过，同步显示称号。
+            princess.female_rank = 1
+            princess.title = self.format_alive_title(princess)
         princess.married = self.steppe_khan
         self.steppe_heqin_khan = self.steppe_khan
         self.steppe_heqin_year = self.year

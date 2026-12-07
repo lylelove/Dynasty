@@ -108,13 +108,30 @@ class PartyPowerChartWidget(QWidget):
         return self._history[idx].get("year")
 
     def _leader_at(self, year):
-        """某年在任党魁之名（账目按年查，虚悬为 None）。"""
+        """取某年年内最后状态对应的党魁名。
+
+        ``PartyMixin`` 在同一年先闭旧账、再开新账；因此同年交接时，
+        账目的后一笔才与该年最终落账的势力点相配。闭账且没有后一笔
+        接任的记录则表示该年末实际虚悬（党散也走这条路径），不能把
+        旧魁的闭账年误当成仍在任。缺少旧档字段时沿用历史兼容默认值：
+        起年按 0、缺少止年按仍在任处理。
+        """
         if year is None:
             return None
-        for rec in self._leaders:
+        # 记录按实际换魁顺序追加；倒查既保留普通闭/开任期的边界，
+        # 也让同年多次换魁命中年内最后一任，而不是首条旧账。
+        for rec in reversed(self._leaders):
+            start = rec.get("start_year", 0)
             end = rec.get("end_year")
-            if rec.get("start_year", 0) <= year and (end is None or year <= end):
-                return rec.get("name", "")
+            if start > year:
+                continue
+            # 先找到该年最后开始的一笔；若它已经在本年闭账而无
+            # 后续同年记录，说明年内最后状态没有在任党魁。
+            if end is not None and year > end:
+                return None
+            if end is not None and year == end:
+                return None
+            return rec.get("name", "")
         return None
 
     # ---- 绘制 ----
@@ -182,6 +199,19 @@ class PartyPowerChartWidget(QWidget):
         span = max(1, y1 - y0)
         band_top = 6.0
         band_h = PAD_TOP - 12
+
+        def boundary(year):
+            # 年度点表示年内最后状态：交接年从该点左侧半格起属新魁。
+            # 两端半格收在轴内，单点则占全格，不外推末年 + 1。
+            if year <= y0:
+                return rect.left()
+            if year > y1:
+                return rect.right()
+            return rect.left() + rect.width() * (year - y0 - 0.5) / span
+
+        p.save()
+        p.setClipRect(QRectF(rect.left(), band_top - 4, rect.width(),
+                            rect.bottom() - band_top + 4), Qt.IntersectClip)
         p.setFont(QFont(FONT_FAMILY, 10, QFont.Bold))
         for i, rec in enumerate(self._leaders):
             s = max(rec.get("start_year", y0), y0)
@@ -189,36 +219,53 @@ class PartyPowerChartWidget(QWidget):
             e = min(end if end is not None else y1 + 1, y1 + 1)
             if e <= s:
                 continue     # 任期全在图外，或起讫同年无可示之段
-            x0 = rect.left() + rect.width() * (s - y0) / span
-            x1 = rect.left() + rect.width() * (e - y0) / span
-            x1 = max(x1, x0 + 2)
+            x0, x1 = boundary(s), boundary(e)
+            if x1 <= x0:
+                continue
             band = QRectF(x0, band_top, x1 - x0, band_h)
             p.fillRect(band, COL_SEG_A if i % 2 == 0 else COL_SEG_B)
             if i > 0:
                 p.setPen(QPen(COL_SEG_LINE, 1, Qt.DashDotLine))
                 p.drawLine(QPointF(x0, band.top() - 4), QPointF(x0, rect.bottom()))
             name = rec.get("name", "")
+            if not name:
+                continue
             p.setPen(COL_LEADER_TEXT)
             fm = p.fontMetrics()
-            label_rect = QRectF(x0, band_top, max(x1 - x0, 1), band_h)
-            if fm.horizontalAdvance(name) <= label_rect.width():
-                p.drawText(label_rect, Qt.AlignHCenter | Qt.AlignVCenter, name)
-            elif label_rect.width() >= fm.horizontalAdvance("魁"):
-                p.drawText(label_rect, Qt.AlignHCenter | Qt.AlignVCenter, "魁")
+            label_rect = QRectF(band)
+            flags = Qt.AlignHCenter | Qt.AlignVCenter
+            for label in (name, "魁"):
+                if (fm.horizontalAdvance(label) <= label_rect.width()
+                        and label_rect.contains(p.boundingRect(label_rect, flags, label))):
+                    p.save()
+                    p.setClipRect(label_rect, Qt.IntersectClip)
+                    p.drawText(label_rect, flags, label)
+                    p.restore()
+                    break
+        p.restore()
 
     def _draw_events(self, p, rect):
         """事件标注：要事之年竖虚线 + 顶部短签（交错两行防挤）。"""
-        if not self._marked:
+        if not self._marked or not self._history:
             return
         years = [r.get("year") for r in self._history]
         y0, y1 = years[0], years[-1]
-        span = max(1, y1 - y0)
+        year_indices = {}
+        for idx, year in enumerate(years):
+            # 复用实际势力点坐标（单点居中）；旧档重复年仍取首点。
+            year_indices.setdefault(year, idx)
         p.setFont(QFont(FONT_FAMILY, 8))
         fm = p.fontMetrics()
         for i, year in enumerate(sorted(self._marked)):
             evs = self._marked[year]
             tag = event_short_label(evs[0].get("event", ""))
-            x = rect.left() + rect.width() * (year - y0) / span
+            if year in year_indices:
+                x = self._x(year_indices[year], rect)
+            else:
+                # 无对应点的旧档沿用原年距布局；端年缺失时无从定位。
+                if y0 is None or y1 is None:
+                    continue
+                x = rect.left() + rect.width() * (year - y0) / max(1, y1 - y0)
             if not (rect.left() - 2 <= x <= rect.right() + 2):
                 continue
             p.setPen(QPen(COL_EVENT_LINE, 1, Qt.DotLine))

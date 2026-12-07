@@ -79,19 +79,20 @@ class TitlesMixin:
         """抽取封号：优先用未封之号；池尽回退时避开现役国主在用之号。"""
         if rank not in self.FIEF_RANKS:
             return ""
+        # 已故而尚待本轮承袭的国主也须占名，避免初授先于承袭抢走封号。
+        in_use = {
+            p.title_name for p in self.people
+            if p.title_rank == rank and p.has_title and p.title_name
+        }
         pool = self.available_title_pools.get(rank, [])
-        if pool:
-            return pool.pop(0)
+        for index, name in enumerate(pool):
+            # 旧档可用池可能残留在役号；只消费真正选中的未占名。
+            if name and name not in in_use:
+                return pool.pop(index)
 
         fallback_pool = self.rank_name_pools.get(rank, [])
-        if fallback_pool:
-            in_use = {
-                p.title_name for p in self.people
-                if p.title_rank == rank and p.has_title and p.title_name
-            }
-            fresh = [n for n in fallback_pool if n not in in_use]
-            return random.choice(fresh or fallback_pool)
-        return ""
+        fresh = [n for n in fallback_pool if n and n not in in_use]
+        return random.choice(fresh) if fresh else ""
 
     def format_alive_title(self, person):
         if person.gender == "F":
@@ -253,9 +254,22 @@ class TitlesMixin:
         """成年授爵（明制年十岁受封，游戏取 10 岁）。
 
         - 亲王/郡王：非世子者抽封号开府（封国挂省），世子不另封待承袭
+          无未占封号则暂缓，十岁起每年重试；待授等第不计作实爵支禄
         - 将军中尉：无封号，直接授职
         - 女封：帝女公主、亲王女郡主、郡王女县主（封号取美名池），余宗女无封
         """
+        self._sync_fief_records()
+        # 本年待袭者先完成同封承袭，不能先开一个随即退还的临时新国。
+        exclude = {pid for pid in (self.current_emperor_pid, self.next_emperor_pid)
+                   if pid is not None}
+        pending_heirs = set()
+        for deceased in self.people:
+            if (not deceased.is_alive and deceased.death_year == self.year
+                    and deceased.gender == "M" and deceased.has_title
+                    and deceased.title_rank in self.FIEF_RANKS):
+                heir = self.find_title_heir_of_line(deceased, exclude_ids=exclude)
+                if heir:
+                    pending_heirs.add(heir.id)
         newly_enfeoffed = []
         for p in self.people:
             if not p.is_alive or p.age < 10:
@@ -281,23 +295,35 @@ class TitlesMixin:
                     p.title_name = self.draw_female_title_name()
                 continue
 
+            if self._is_title_deposed(p):
+                continue
             if p.has_title or p.id == self.current_emperor_pid:
                 continue
-            if not (1 <= p.title_rank <= self.RANK_MAX):
+            rank = p.title_rank or getattr(p, "pending_title_rank", 0)
+            if not (1 <= rank <= self.RANK_MAX):
                 continue
 
-            if p.title_rank in self.FIEF_RANKS:
+            if rank in self.FIEF_RANKS:
                 # 王世子/王长子不另封，等袭父爵
-                if p.is_heir:
+                if p.is_heir or p.id in pending_heirs:
                     continue
                 if not p.title_name:
-                    p.title_name = self.draw_title_name(p.title_rank)
+                    p.title_name = self.draw_title_name(rank)
+                if not p.title_name:
+                    # 财政按 title_rank 而非 has_title 支禄。仅保留待授意向，
+                    # 不造无名王爵、封地或纪事；字段随 Person 原样入档。
+                    p.pending_title_rank = rank
+                    p.title_rank = 0
+                    continue
                 if p.title_name:
+                    p.title_rank = rank
+                    p.__dict__.pop("pending_title_rank", None)
                     was_enfeoffed = p.has_title
                     p.has_title = True
                     if not getattr(p, "fief_region", ""):
                         p.fief_region = self._assign_fief_region(p.title_name)
                     if not was_enfeoffed:
+                        self._open_fief(p)
                         newly_enfeoffed.append(p)
             else:
                 # 将军中尉：即授职名
@@ -315,12 +341,13 @@ class TitlesMixin:
     def _inherit_fief(self, deceased):
         """王府承袭（仅亲王/郡王）：嫡长（含代位）袭同封同爵（世袭罔替）；
         无后则过继侄嗣承封；再无则除国、封号还池。"""
+        self._sync_fief_records()
         # 现任皇帝/储君不得承袭藩爵（其支系跳过）
         exclude = {
             pid for pid in (self.current_emperor_pid, self.next_emperor_pid)
             if pid is not None
         }
-        heir = self.find_heir_of_line(deceased, exclude_ids=exclude)
+        heir = self.find_title_heir_of_line(deceased, exclude_ids=exclude)
         if heir and heir.id == deceased.id:
             heir = None
 
@@ -339,6 +366,7 @@ class TitlesMixin:
 
         deceased.extinct = self.check_extinct(deceased.id)
         if deceased.title_name:
+            self._close_fief(deceased, "绝封")
             self.available_title_pools.setdefault(
                 deceased.title_rank, []
             ).append(deceased.title_name)
@@ -352,16 +380,25 @@ class TitlesMixin:
 
     def _transfer_fief(self, deceased, heir, adoption=False):
         """将王府封号移交承袭人；承袭人原有王府封号退还池。封国所在省随封不移。"""
+        if self._is_title_deposed(heir):
+            return
+        self._sync_fief_records()
+        record = self._fief_record_for_holder(deceased.id)
         if heir.has_title and heir.title_name and heir.title_name != deceased.title_name:
+            self._close_fief(heir, "改袭离封")
             self.available_title_pools.setdefault(
                 heir.title_rank, []
             ).append(heir.title_name)
         heir.title_name = deceased.title_name
         heir.title_rank = deceased.title_rank
+        heir.__dict__.pop("pending_title_rank", None)  # 承袭已兑现待授意向
         heir.fief_region = getattr(deceased, "fief_region", "") or heir.fief_region
         heir.has_title = True
         heir.is_heir = False  # 已袭爵为国主，不再是世子
         deceased.has_title = False
+        if record is not None:
+            self._end_fief_term(record, deceased.id, "承袭")
+            self._append_fief_term(record, heir)
 
         # 袭封纪事：世袭罔替（过继者书「嗣」，名实相副）
         if deceased.title_name:

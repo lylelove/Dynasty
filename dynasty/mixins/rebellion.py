@@ -48,11 +48,31 @@ class RebellionMixin:
 
     def gamemin_rebellion(self):
         """年度流寇演化（在军备财赋之后调用：剿饷已入当年度支）。"""
-        if not self.ongame and self.dynasty_die:
+        if self.dynasty_die:
             return
-        self._rebel_rise_check()
-        for rebel in self.active_rebels():
+        if self.pending_rebel_decision is not None:
+            return False
+        if self.rebel_year_cursor is None:
+            self._rebel_rise_check()
+            self.rebel_year_cursor = {
+                "year": self.year, "remaining": [r.id for r in self.active_rebels()],
+            }
+        cursor = self.rebel_year_cursor
+        if cursor["year"] != self.year:
+            raise ValueError("义军年度游标与纪年不符")
+        while cursor["remaining"]:
+            # 起兵/列表快照后若已终局，停止当前批次。
+            if self.dynasty_die:
+                break
+            rebel_id = cursor["remaining"].pop(0)
+            rebel = next((r for r in self.active_rebels() if r.id == rebel_id), None)
+            if rebel is None:
+                continue
             self._rebel_yearly_evolve(rebel)
+            if self.pending_rebel_decision is not None:
+                return False
+        self.rebel_year_cursor = None
+        return True
 
     # —— 蜂起 ——
 
@@ -115,8 +135,13 @@ class RebellionMixin:
     # —— 消长 ——
 
     def _rebel_yearly_evolve(self, rebel):
+        if (self.pending_rebel_decision is not None or self.dynasty_die
+                or rebel.status != REBEL_STATUS_ACTIVE):
+            return
+        # 旧档可能仍有兵势耗尽的活跃记录；先收束，不令其受抚或重新坐大。
+        if self._rebel_scatter_if_exhausted(rebel):
+            return
         minli = self.get_dim(DIM_MINLI)
-        lizhi = self.get_dim(DIM_LIZHI)
 
         # 抚：民力稍复而贼势已衰，可赦罪散众
         if (
@@ -124,20 +149,34 @@ class RebellionMixin:
             and minli >= REBEL_AMNESTY_MINLI
             and random.random() < 0.25
         ):
-            rebel.status = REBEL_STATUS_AMNESTY
-            rebel.end_year = self.year
-            self.bump_dim(DIM_MINLI, 1.0)
-            self._append_rebel_event(
-            fl.rebel_amnesty_text(rebel.region, rebel.leader_name),
-            notable=True,
-        )
+            self.pending_rebel_decision = {
+                "id": f"{self.year}:{rebel.id}",
+                "year": self.year, "rebel_id": rebel.id,
+            }
             return
 
+        self._rebel_evolve_without_amnesty(rebel)
+
+    def _rebel_accept_amnesty(self, rebel):
+        """原受抚结算，不重掷已通过的议抚判定。"""
+        rebel.status = REBEL_STATUS_AMNESTY
+        rebel.end_year = self.year
+        self.bump_dim(DIM_MINLI, 1.0)
+        self._append_rebel_event(
+            fl.rebel_amnesty_text(rebel.region, rebel.leader_name), notable=True,
+        )
+
+    def _rebel_evolve_without_amnesty(self, rebel):
+        """原非受抚路径；保留坐大、破京、兵势≥30才会剿及星散规则。"""
+        minli = self.get_dim(DIM_MINLI)
+        lizhi = self.get_dim(DIM_LIZHI)
         # 坐大：民困则附者日众
         growth = max(0.0, (REBEL_MINLI_LEVEL + 5 - minli) * 0.25) + random.uniform(-2.0, 3.0)
         if lizhi < 35.0:
             growth += 2.0       # 有司框怯，剿抚皆失宜
-        rebel.strength = min(REBEL_STRENGTH_MAX, rebel.strength + growth)
+        rebel.strength = max(0.0, min(REBEL_STRENGTH_MAX, rebel.strength + growth))
+        if self._rebel_scatter_if_exhausted(rebel):
+            return
 
         # 问鼎：养成大患而国运蹇促，竟有破京之局。
         # 兵势滔天（≥112）则纵国运未至山穷，积年不能制的流寇亦足倾社稷
@@ -160,13 +199,52 @@ class RebellionMixin:
             self._rebel_campaign(rebel)
         elif minli >= 55.0:
             # 民力既复，附者星散
-            rebel.strength -= 8.0
-            if rebel.strength <= 0:
-                rebel.status = REBEL_STATUS_COLLAPSED
-                rebel.end_year = self.year
-                self._append_rebel_event(
+            rebel.strength = max(0.0, rebel.strength - 8.0)
+            self._rebel_scatter_if_exhausted(rebel)
+
+    def resolve_rebel_decision(self, decision_id, choice):
+        """一次性消费指定题本；纯领域入口，不推进年度、不碰 UI/存档。"""
+        pending = self.pending_rebel_decision
+        if (not pending or pending["id"] != decision_id
+                or pending["year"] != self.year or self.dynasty_die
+                or not self.ongame or choice not in ("amnesty", "suppress")):
+            return None
+        rebel = next((r for r in self.active_rebels()
+                      if r.id == pending["rebel_id"]), None)
+        if rebel is None:
+            return None
+        before = (rebel.strength, self.get_dim(DIM_MINLI),
+                  self.get_dim(DIM_JUNBEI), self.dynasty_hp,
+                  getattr(self, "_war_cost_this_year", 0.0))
+        # 先消费再结算，重复点击/旧窗口回调均不能重入同一题本。
+        self.pending_rebel_decision = None
+        if choice == "amnesty":
+            self._rebel_accept_amnesty(rebel)
+        else:
+            self._rebel_evolve_without_amnesty(rebel)
+        label = "受抚" if choice == "amnesty" else "继续会剿"
+        text = (
+            f"议定{rebel.region}{rebel.leader_name}部：{label}。"
+            f"兵势 {before[0]:.1f}→{rebel.strength:.1f}，{rebel.status}；"
+            f"民力 {self.get_dim(DIM_MINLI) - before[1]:+.1f}，"
+            f"军备 {self.get_dim(DIM_JUNBEI) - before[2]:+.1f}，"
+            f"国运 {self.dynasty_hp - before[3]:+.1f}，"
+            f"剿饷 {getattr(self, '_war_cost_this_year', 0.0) - before[4]:.1f} 万两。"
+        )
+        self._append_rebel_event(text, notable=True)
+        return {"id": decision_id, "choice": choice, "text": text}
+
+    def _rebel_scatter_if_exhausted(self, rebel):
+        """自然耗尽即星散；会剿终态的余兵仍保留其原有语义。"""
+        if rebel.strength > 0.0:
+            return False
+        rebel.strength = 0.0
+        rebel.status = REBEL_STATUS_COLLAPSED
+        rebel.end_year = self.year
+        self._append_rebel_event(
             fl.rebel_scatter_text(rebel.region, rebel.leader_name),
         )
+        return True
 
     def _rebel_campaign(self, rebel):
         """会剿：官军与流寇的年度攻防（武备四维 + 边将之良莠）。"""
@@ -181,7 +259,8 @@ class RebellionMixin:
             self.bump_dim(DIM_JUNBEI, 1.0)
             if general is not None:
                 general.merit += 2
-            if rebel.strength <= 3.0:
+            # 胜后不逾一次星散减员（8）的残部可穷追擒渠；不为低兵势另启会剿。
+            if rebel.strength <= 8.0:
                 rebel.status = REBEL_STATUS_EXTERMINATED
                 rebel.end_year = self.year
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 2.0)

@@ -488,6 +488,16 @@ class StylesMixin:
         QWidget#lineage_chart {
             background-color: #faf8f1;
         }
+        QWidget#person_detail_page {
+            background-color: #f6f3ea;
+        }
+        QScrollArea#popup_scroll {
+            background-color: transparent;
+            border: none;
+        }
+        QWidget#popup_content {
+            background-color: transparent;
+        }
         QLabel#lineage_chart_hint {
             color: @MUTED;
             font-size: 12px;

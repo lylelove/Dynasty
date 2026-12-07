@@ -102,7 +102,7 @@ class GameStateMixin:
             {"time": "", "event": "{尚书}考满，诏加太子少保，恩礼有加。", "emperor_hp_change": 0, "dynasty_hp_change": 1},
             {"time": "", "event": "{党}之讼又起，言路各为其主，是非蜂起。", "emperor_hp_change": -1, "dynasty_hp_change": -2,
              "dim_change": {"吏治": -2}},
-            {"time": "", "event": "边将{将}献俘阙下，帝御楼受之，赏赉有差。", "emperor_hp_change": 1, "dynasty_hp_change": 2,
+            {"time": "", "event": "{将}献俘阙下，帝御楼受之，赏赉有差。", "emperor_hp_change": 1, "dynasty_hp_change": 2,
              "dim_change": {"军备": 2}},
             {"time": "", "event": "{府}进瑞麦，一茎双穗，诏付史馆。", "emperor_hp_change": 0, "dynasty_hp_change": 1,
              "dim_change": {"民力": 1}},
@@ -268,6 +268,7 @@ STATE_FIELD_DEFAULTS = [
     ("reign_trough_dynasty_hp", lambda: 100),
     ("_reign_mingjun_floor_used", lambda: False),
     # —— 宗室政治（贤王辅政 / 愚王生事，见 mixins/family.py）——
+    ("fief_records", dict),
     ("clan_regent_pid", lambda: None),
     ("clan_regent_emperor_id", lambda: None),
 
@@ -314,11 +315,15 @@ STATE_FIELD_DEFAULTS = [
     ("scholars", list),
     ("next_exam_year", lambda: 1),
     ("exam_last_emperor_id", lambda: None),
+    # 恩科预定是局内状态；旧档缺字段必须独立按常科迁移，不能沿用载入前实例。
+    ("_enke_pending", lambda: False),
 
     # —— 国势四维 / 财赋 / 流寇 / 外患 / 后妃外戚 / 帝德 ——
     ("dims", lambda: {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}),
-    # 上岁四维快照（趋势箭头与评语之据，见 dimensions / app.update_dims_ui）
+    # 最近结算终值（兼容旧存档/调用方；本年趋势另用 dims_year_start）
     ("dims_prev", lambda: {"民力": 60.0, "吏治": 60.0, "军备": 60.0, "财赋": 60.0}),
+    # 本年变化前的实际四维：开局/旧档无可靠基准时留空，UI 不猜测历史升降。
+    ("dims_year_start", dict),
     ("event_chain_flags", dict),
     ("treasury", lambda: 800.0),
     ("last_fiscal_net", lambda: 0.0),
@@ -332,6 +337,10 @@ STATE_FIELD_DEFAULTS = [
     ("_war_cost_this_year", lambda: 0.0),
     ("_clan_stipend_ratio", lambda: 0.0),   # 宗禄占岁入之比（finance 逐年结算）
     ("rebels", list),
+    # 剿抚试点：仅保存数据游标；Qt 弹窗与计时器均不入档。
+    ("pending_rebel_decision", lambda: None),
+    ("rebel_year_cursor", lambda: None),
+    ("annual_rebellion_year", lambda: None),
     ("next_rebel_id", lambda: 1),
     ("rebel_last_rise_year", lambda: 0),
     ("steppe_khan", lambda: ""),

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """宗室人物查询、衰老死亡、婚育、过继、封国汇总与宗室政治。"""
 import random
+from types import SimpleNamespace
 from dynasty import flavor as fl
 from dynasty.models import Person, FEMALE_RANK_LABEL
 
@@ -10,7 +11,7 @@ class FamilyMixin:
 
     # 人物过多时裁剪；明制全体成年宗室可育，生育率按爵位递减；在世过多时收紧
     PRUNE_THRESHOLD = 160
-    MAX_LIVING_SONS = 5
+    MAX_LIVING_SONS = 5  # 名额只计在世儿子，已故者不再占生育名额
     MAX_LIVING_DAUGHTERS = 3
     SOFT_ALIVE_CAP = 80
     HARD_ALIVE_CAP = 140
@@ -71,10 +72,18 @@ class FamilyMixin:
     def get_descendants(self, pid):
         descendants = []
         p = self.get_person_by_id(pid)
-        if p:
-            for child_id in p.children:
-                descendants.append(child_id)
-                descendants.extend(self.get_descendants(child_id))
+        pending = list(reversed(p.children)) if p else []
+        seen = {pid}
+        while pending:
+            child_id = pending.pop()
+            if child_id in seen:
+                continue
+            seen.add(child_id)
+            descendants.append(child_id)
+            child = self.get_person_by_id(child_id)
+            if child:
+                # 后进先出，仍按 children 原顺序深度优先展开。
+                pending.extend(reversed(child.children))
         return descendants
 
     def check_extinct(self, pid):
@@ -93,6 +102,27 @@ class FamilyMixin:
 
         return not has_alive_male_heir
 
+    def _is_title_deposed(self, person):
+        """罪废只及本人，不由无爵、累计不法次数或父系身份推断。
+
+        新局在实际废爵时置标记，动态字段随 Person 原样入档。旧档仅以
+        明确的结构化「废为庶人」纪事补认，且姓名须唯一、年份在本人
+        生存期内；重名、缺年、散文提及均不猜测，更不改写旧纪事。
+        """
+        if getattr(person, "title_deposed", False):
+            return True
+        if sum(p.name == person.name for p in self.people) != 1:
+            return False
+        for event in getattr(self, "event_happened", ()):
+            if (event.get("subject_role") == "废为庶人"
+                    and event.get("subject") == person.name
+                    and type(event.get("year")) is int
+                    and person.birth_year <= event["year"] <= self.year
+                    and (person.death_year < 0 or event["year"] <= person.death_year)):
+                person.title_deposed = True
+                return True
+        return False
+
     def find_adoptee(self, person):
         """过继：择兄弟之子（侄）中尚存者承嗣，优先未受封、年长者，以减少绝嗣。"""
         father_id = person.father_id
@@ -106,11 +136,14 @@ class FamilyMixin:
             for child_id in sib.children:
                 child = self.get_person_by_id(child_id)
                 if child and child.gender == "M" and child.is_alive:
-                    # 已过继给他人者不可再过继
-                    if child.father_id != sib.id:
+                    # 已过继者不可再出继；旧档来源 ID 即使悬空也仍是有效标记。
+                    if (child.father_id != sib.id
+                            or getattr(child, "adopted_from", None) is not None):
                         continue
                     # 现任皇帝与储君不可出继旁支
                     if child.id in (self.current_emperor_pid, self.next_emperor_pid):
+                        continue
+                    if self._is_title_deposed(child):
                         continue
                     candidates.append(child)
 
@@ -134,7 +167,7 @@ class FamilyMixin:
             return
 
         bio_father_id = adoptee.father_id
-        if adoptee.adopted_from is None:
+        if getattr(adoptee, "adopted_from", None) is None:
             adoptee.adopted_from = bio_father_id
 
         bio_father = self.get_person_by_id(bio_father_id) if bio_father_id is not None else None
@@ -187,16 +220,18 @@ class FamilyMixin:
         return False
 
     def prune_unimportant_people(self):
-        """裁剪无在世后裔的已故旁支；保留全部在世者及其父系祖先、历任皇帝。"""
+        """裁剪无在世后裔的已故旁支；保留在世者、父系祖先及有效过继来源。"""
         if len(self.people) < self.PRUNE_THRESHOLD:
             return
+
+        self._sync_fief_records()
 
         keep = set()
         for p in self.people:
             if (
                 p.is_alive
                 or p.miaohao
-                or p.title_name
+                or (p.gender == "F" and p.title_name)
                 or p.id in (self.current_emperor_pid, self.next_emperor_pid)
             ):
                 keep.add(p.id)
@@ -205,13 +240,24 @@ class FamilyMixin:
 
         # 现任封国主（在世 has_title）已在 is_alive 中；补在世有爵者的封号链祖先即可
 
-        for pid in list(keep):
+        # 祖先 / 过继来源都是人物详情所需的历史引用。只扩展到当前仍存在的
+        # 人物，并对已访问 ID 去重，避免旧档悬空引用或异常环导致无界遍历。
+        pending = list(keep)
+        visited = set()
+        while pending:
+            pid = pending.pop()
+            if pid in visited:
+                continue
+            visited.add(pid)
             p = self.get_person_by_id(pid)
-            while p and p.father_id is not None:
-                if p.father_id in keep:
-                    break
-                keep.add(p.father_id)
-                p = self.get_person_by_id(p.father_id)
+            if not p:
+                continue
+            for parent_id in (p.father_id, getattr(p, "adopted_from", None)):
+                if parent_id is None or parent_id in keep:
+                    continue
+                if self.get_person_by_id(parent_id) is not None:
+                    keep.add(parent_id)
+                    pending.append(parent_id)
 
         if len(keep) >= len(self.people):
             return
@@ -222,50 +268,201 @@ class FamilyMixin:
         self.rebuild_people_index()
 
     def collect_fiefs(self):
-        """汇总现存/历史封国：有 title_name 的男系宗室按封国名聚合。"""
-        fiefs = {}
-        for p in self.people:
-            if p.gender != "M" or not p.title_name:
-                continue
-            key = p.title_name
-            entry = fiefs.setdefault(key, {
-                "name": key,
-                "rank": p.title_rank,
-                "holders": [],
-                "current": None,
+        """按稳定封次汇总；国除、改袭和同名再授不覆写历任。"""
+        self._sync_fief_records()
+        result = []
+        for record in self.fief_records.values():
+            nodes = self.fief_lineage_people(record["id"])
+            holders = [nodes[t["pid"]] for t in record["terms"]]
+            current = None
+            if not record["closed"]:
+                last = record["terms"][-1]
+                person = self.get_person_by_id(last["pid"])
+                if last["end_year"] is None and person and person.is_alive:
+                    current = person
+            result.append({
+                "id": record["id"], "name": record["name"],
+                "rank": record["rank"], "region": record["region"],
+                "holders": holders, "current": current,
+                "terms": record["terms"], "reason": record["reason"],
+                "alive_count": sum(h.is_alive for h in holders),
+                "total_count": len(holders), "extinct": current is None,
             })
-            entry["holders"].append(p)
-            if p.title_rank and (entry["rank"] == 0 or p.title_rank < entry["rank"]):
-                entry["rank"] = p.title_rank
-            if p.is_alive and p.has_title:
-                if entry["current"] is None or p.age > entry["current"].age:
-                    entry["current"] = p
-        # 当前持有者优先用 has_title 者；否则取该国在世最长者
-        for entry in fiefs.values():
-            if entry["current"] is None:
-                living = [h for h in entry["holders"] if h.is_alive]
-                if living:
-                    living.sort(key=lambda x: (-x.has_title, x.birth_year, x.id))
-                    entry["current"] = living[0]
-            entry["holders"].sort(key=lambda x: (x.birth_year, x.id))
-            entry["alive_count"] = sum(1 for h in entry["holders"] if h.is_alive)
-            entry["total_count"] = len(entry["holders"])
-            entry["extinct"] = entry["alive_count"] == 0
-        result = list(fiefs.values())
         result.sort(key=lambda e: (
             0 if not e["extinct"] else 1,
             e["rank"] or 9,
-            e["name"],
+            e["name"], e["id"],
         ))
         return result
 
-    def find_fief_lineage_root(self, fief_name):
-        """封国世系根：该封号最早受封者（出生最早且曾持有该封号）。"""
-        holders = [p for p in self.people if p.gender == "M" and p.title_name == fief_name]
-        if not holders:
-            return None
-        holders.sort(key=lambda p: (p.birth_year, p.id))
-        return holders[0]
+    def _fief_record_for_holder(self, pid):
+        for record in self.fief_records.values():
+            if (not record["closed"] and record["terms"]
+                    and record["terms"][-1]["pid"] == pid
+                    and record["terms"][-1]["end_year"] is None):
+                return record
+        return None
+
+    def _fief_person_snapshot(self, person):
+        # 不保留 Person 引用或完整后裔，历史账不能阻止正常裁剪。
+        return {key: getattr(person, key) for key in (
+            "id", "name", "father_id", "birth_year", "death_year", "gender",
+            "generation", "age", "is_alive", "shihao", "miaohao",
+        )}
+
+    def _append_fief_term(self, record, person, *, inferred=False):
+        record["terms"].append({
+            "pid": person.id, "start_year": None if inferred else self.year,
+            "end_year": None, "reason": "", "inferred": inferred,
+        })
+        pending, seen = person, set()
+        while pending and pending.id not in seen:
+            seen.add(pending.id)
+            record["people"][str(pending.id)] = self._fief_person_snapshot(pending)
+            if pending.id == record["root_id"]:
+                break
+            pending = self.get_person_by_id(pending.father_id)
+
+    def _open_fief(self, person, *, inferred=False):
+        # 人物编号不复用；同一人日后再受同号也必须是另一封次。
+        prefix = f"fief:{person.id}:"
+        number = 1
+        while f"{prefix}{number}" in self.fief_records:
+            number += 1
+        key = f"{prefix}{number}"
+        record = {
+            "id": key, "name": person.title_name, "rank": person.title_rank,
+            "region": getattr(person, "fief_region", ""), "root_id": person.id,
+            "terms": [], "people": {}, "closed": False,
+            "closed_year": None, "reason": "",
+        }
+        self.fief_records[key] = record
+        self._append_fief_term(record, person, inferred=inferred)
+        return record
+
+    def _end_fief_term(self, record, pid, reason):
+        term = record["terms"][-1]
+        if term["pid"] == pid and term["end_year"] is None:
+            person = self.get_person_by_id(pid)
+            if person:
+                record["people"][str(pid)] = self._fief_person_snapshot(person)
+            term.update(end_year=self.year, reason=reason)
+
+    def _close_fief(self, person, reason):
+        record = self._fief_record_for_holder(person.id)
+        if record:
+            self._end_fief_term(record, person.id, reason)
+            record.update(closed=True, closed_year=self.year, reason=reason)
+
+    def _sync_fief_records(self):
+        """兼容旧档，仅按现存明确封号与法定父链重建，不推测丢失经历。
+
+        账上任次与人物爵禄独立；帝位/储位等外部路径清爵后，只关闭
+        已记录任次，不改人物、岁禄或爵名池。无记录旧人不猜授封年。
+        """
+        if not hasattr(self, "fief_records"):
+            self.fief_records = {}
+        known = {term["pid"] for r in self.fief_records.values() for term in r["terms"]}
+        candidates = [p for p in self.people if p.gender == "M"
+                      and p.title_name and p.title_rank in (1, 2) and p.id not in known]
+        candidates.sort(key=lambda p: (p.generation, p.birth_year, p.id))
+        for person in candidates:
+            # 只沿仍存在的父链连接同号历任；无证据的同名旁支另立封次。
+            ancestor, seen, record = self.get_person_by_id(person.father_id), set(), None
+            while ancestor and ancestor.id not in seen:
+                seen.add(ancestor.id)
+                for candidate in self.fief_records.values():
+                    if (candidate["name"] == person.title_name
+                            and candidate["rank"] == person.title_rank
+                            and any(t["pid"] == ancestor.id for t in candidate["terms"])):
+                        record = candidate
+                        break
+                if record:
+                    break
+                ancestor = self.get_person_by_id(ancestor.father_id)
+            if record and not record["closed"]:
+                # 父链只能证明先后，不能证明具体受封/结束年份。
+                previous = record["terms"][-1]
+                previous.update(end_year=None, reason="旧档承袭")
+                self._append_fief_term(record, person, inferred=True)
+            else:
+                self._open_fief(person, inferred=True)
+        for record in self.fief_records.values():
+            for pid in list(record["people"]):
+                person = self.get_person_by_id(int(pid))
+                if person:
+                    record["people"][pid] = self._fief_person_snapshot(person)
+            if record["closed"] or not record["terms"]:
+                continue
+            last = record["terms"][-1]
+            person = self.get_person_by_id(last["pid"])
+            if not person or not (person.has_title and person.title_name == record["name"]
+                                     and person.title_rank == record["rank"]):
+                reason = "离封" if person and person.is_alive else "绝封"
+                if person:
+                    self._end_fief_term(record, person.id, reason)
+                inferred = last["pid"] not in known
+                if inferred:
+                    last["end_year"] = None
+                record.update(closed=True, closed_year=None if inferred else self.year,
+                              reason=reason)
+
+    def _resolve_fief_record(self, key):
+        record = self.fief_records.get(key)
+        if record is not None:
+            return record
+        # 旧调用允许唯一封名；同名多封次绝不静默跳往另一支。
+        matches = [r for r in self.fief_records.values() if r["name"] == key]
+        return matches[0] if len(matches) == 1 else None
+
+    def fief_lineage_people(self, key):
+        record = self._resolve_fief_record(key)
+        if not record:
+            return {}
+        nodes = {}
+        for snapshot in record["people"].values():
+            values = dict(snapshot)
+            values.update(children=[], title="", extinct=False, is_heir=False)
+            nodes[values["id"]] = SimpleNamespace(**values)
+        for node in nodes.values():
+            parent = nodes.get(node.father_id)
+            if parent:
+                parent.children.append(node.id)
+
+        # 账只保存封次任次及其必要祖先，不能把后来出生的合法男系支裔
+        # 写进历史账；但只要封次始封根仍在当前人口中，宗藩树应保持旧界面
+        # 的可见性，展示其仍存在的男系儿孙（含尚未袭爵的世子）。
+        live_root = self.get_person_by_id(record["root_id"])
+        visited = set()
+
+        def merge_live_branch(person):
+            if not person or person.id in visited or person.gender != "M":
+                return
+            visited.add(person.id)
+            snapshot = self._fief_person_snapshot(person)
+            node = nodes.get(person.id)
+            if node is None:
+                snapshot.update(children=[], title="", extinct=False, is_heir=False)
+                node = nodes[person.id] = SimpleNamespace(**snapshot)
+            else:
+                for field, value in snapshot.items():
+                    setattr(node, field, value)
+                node.children = []
+            for child_id in person.children:
+                child = self.get_person_by_id(child_id)
+                if child and child.gender == "M":
+                    merge_live_branch(child)
+                    if child.id in nodes:
+                        node.children.append(child.id)
+
+        merge_live_branch(live_root)
+        return nodes
+
+    def find_fief_lineage_root(self, key):
+        """返回指定封次的始封者；已裁剪者仅给无可点击人物链接的快照。"""
+        self._sync_fief_records()
+        record = self._resolve_fief_record(key)
+        return self.fief_lineage_people(key).get(record["root_id"]) if record else None
 
     def try_spawn_child(self, father, child_rank):
         """诞育子嗣：男女皆生（女不入男系爵序，另立女封）。
@@ -296,7 +493,7 @@ class FamilyMixin:
 
         # 帝系子女：生母归属（嫡庶之据）
         if father.id == self.current_emperor_pid:
-            mother, diborn = self._pick_child_mother()
+            mother, diborn = self._pick_child_mother(child_gender=gender)
             child.mother_name = mother
             child.is_diborn = diborn
             if gender == "M":
@@ -315,21 +512,36 @@ class FamilyMixin:
         father.children.append(child.id)
         self.next_pid += 1
 
-    def _pick_child_mother(self):
+    def _pick_child_mother(self, child_gender="M"):
         """帝系子女生母：皇后所出为嫡（约半），诸妃次之，媵妾无名。
 
         返回 (生母名, 是否嫡出)。妃所出者加宠其母，宠极则进位
-        （母以子贵，见 harem._harem_mother_boost）。
+        （见 harem._harem_mother_boost）；实际性别仅供出生晋位文案使用。
         """
+        # 后宫尚未册立或旧档处于待换代状态时，不沿用上一代后妃。
+        if self.harem_last_emperor_id != self.emperor_id:
+            return "", False
         empress = getattr(self, "empress_name", "") or ""
-        consorts = getattr(self, "consort_names", None) or []
+        consorts = [
+            c for c in (getattr(self, "consorts", None) or [])
+            if isinstance(c, dict) and c.get("name")
+        ]
         r = random.random()
         if empress and r < 0.50:
             return empress, True
         if consorts and r < 0.85:
             mother = random.choice(consorts)
-            self._harem_mother_boost(mother)
-            return mother, False
+            self._harem_mother_boost(
+                mother["name"], consort=mother, child_gender=child_gender,
+            )
+            return mother["name"], False
+        # 旧档／旧接口可能只有姓名视图；同名时 harem 的兼容按名入口
+        # 会拒绝猜测加宠，但仍保留原有生母姓名记录行为。
+        consort_names = getattr(self, "consort_names", None) or []
+        if consort_names and r < 0.85:
+            mother_name = random.choice(consort_names)
+            self._harem_mother_boost(mother_name, child_gender=child_gender)
+            return mother_name, False
         return "", False
 
     def child_rank_for(self, father, existing_son_count):
@@ -346,6 +558,31 @@ class FamilyMixin:
                 return rank
             return rank + 1
         return min(rank + 1, 8)
+
+    def _living_male_lineage_ancestors(self):
+        """Return men with at least one living male descendant in their male line.
+
+        Build this once for the annual birth pass by walking each living man's
+        father chain, stopping at women, missing records, cycles, or an ancestor
+        chain already accounted for. A daughter and her sons therefore never
+        continue their mother's paternal line.
+        """
+        ancestors = set()
+        for person in self.people:
+            if not person.is_alive or person.gender != "M":
+                continue
+            parent_id = person.father_id
+            visited = set()
+            while parent_id is not None and parent_id not in visited:
+                if parent_id in ancestors:
+                    break
+                visited.add(parent_id)
+                parent = self.get_person_by_id(parent_id)
+                if not parent or parent.gender != "M":
+                    break
+                ancestors.add(parent.id)
+                parent_id = parent.father_id
+        return ancestors
 
     def get_clan_branch(self, person):
         """沿父系上溯至最近的亲王/郡王封号（将军中尉所属王府支系）。"""
@@ -434,6 +671,10 @@ class FamilyMixin:
                 )
                 if p.reckless_count >= 3 and self.emperor_ab >= 3:
                     # 累三罚而废：爵除国除，发高墙
+                    self._sync_fief_records()
+                    self._close_fief(p, "罪废国除")
+                    p.title_deposed = True
+                    p.__dict__.pop("pending_title_rank", None)
                     if p.title_name:
                         self.available_title_pools.setdefault(
                             p.title_rank, []
@@ -461,6 +702,8 @@ class FamilyMixin:
         人口闸门三重：在世宗室软/硬上限之外，另以**宗禄占岁入之比**
         收紧（finance.py 逐年结算 `_clan_stipend_ratio`，上一年之数）——
         宗禄困境内生为经济约束，明中叶「宗禄几近度支之半」之局由此涌现。
+        但 rank 3–8 中尚无存活男系后裔者，在这些压力下仍保留原概率，
+        不保证生育，也不改变其余资格或存活儿子上限。
         末尾行公主下嫁之礼。
         """
         alive_count = sum(1 for p in self.people if p.is_alive)
@@ -474,12 +717,15 @@ class FamilyMixin:
             alive_count >= self.SOFT_ALIVE_CAP
             or stipend_ratio >= self.STIPEND_RATIO_DAMPEN
         )
+        living_male_lineage_ancestors = (
+            self._living_male_lineage_ancestors() if dampen or royals_only else set()
+        )
 
         # 生育基础概率：皇帝 > 亲王 > 郡王 > 将军 > 中尉
         rank_chance = {
             1: 0.12, 2: 0.08,
-            3: 0.05, 4: 0.05, 5: 0.05,
-            6: 0.03, 7: 0.03, 8: 0.03,
+            3: 0.08, 4: 0.08, 5: 0.08,
+            6: 0.06, 7: 0.06, 8: 0.06,
         }
 
         for p in list(self.people):
@@ -493,8 +739,17 @@ class FamilyMixin:
                     continue
                 if not p.has_title and not p.is_heir:
                     continue
-                if royals_only and p.title_rank > 2:
-                    continue
+
+            # Population/stipend pressure may close cadet branches entirely;
+            # let an otherwise eligible rank 3–8 man without a living male-line
+            # descendant retain his ordinary chance to reproduce. This is not
+            # a guarantee, and does not change eligibility or son caps.
+            lineage_exception = (
+                (dampen or royals_only) and not is_emperor and 3 <= p.title_rank <= 8
+                and p.id not in living_male_lineage_ancestors
+            )
+            if not is_emperor and royals_only and p.title_rank > 2 and not lineage_exception:
+                continue
 
             max_age = 50 if is_emperor else 45
             if p.age < 16 or p.age > max_age:
@@ -511,15 +766,12 @@ class FamilyMixin:
                 son_cap = 3
             if len(living_sons) >= son_cap:
                 continue
-            if not is_emperor and len(existing_sons) >= son_cap:
-                continue
-
             if is_emperor:
                 # 无子在朝，求嗣愈切：广选妃嫔以广皇嗣，免中道嗣绝
                 chance = 0.5 if not living_sons else 0.3
             else:
                 chance = rank_chance.get(p.title_rank, 0.03)
-            if dampen:
+            if dampen and not lineage_exception:
                 chance *= 0.5
 
             if random.random() < chance:

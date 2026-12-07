@@ -85,6 +85,7 @@ def main():
     app = QApplication(sys.argv)
     window = DynastyApp()
     window.show_end_game_dialog = lambda: None
+    window.show_founding_prologue = lambda: None
 
     rows = [run_one_game(window, args.max_years) for _ in range(args.games)]
 

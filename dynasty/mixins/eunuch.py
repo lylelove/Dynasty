@@ -393,14 +393,14 @@ class EunuchMixin:
         """统一卸任：闭合任期、清空席位、按去向处理生死/退闲。"""
         self.eunuch_posts[post] = None
         self._close_eunuch_term(e, post, exit_reason)
+        if exit_reason in ("罢", "贬", "南京", "赐死", "伏诛"):
+            e.disgraced = True
         if exit_reason in EUNUCH_EXIT_DEATH_LIKE:
             e.is_alive = False
             e.death_year = self.year
             e.retired = True
         else:
             e.retired = True
-            if exit_reason in ("罢", "贬", "南京", "赐死", "伏诛"):
-                e.disgraced = True
         if event_text:
             self._append_eunuch_event(event_text)
 

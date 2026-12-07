@@ -6,8 +6,10 @@ from PySide6.QtCore import Qt, QRectF, QPointF, QSize, Signal
 from PySide6.QtGui import QPainter, QPen, QColor, QFont, QBrush, QPainterPath
 from PySide6.QtWidgets import (
     QWidget, QSizePolicy, QVBoxLayout, QHBoxLayout, QPushButton,
-    QScrollArea, QDialog, QLabel,
+    QScrollArea, QLabel,
 )
+
+from dynasty.dialogs import create_popup_dialog
 
 
 NODE_W = 108
@@ -421,12 +423,11 @@ class LineageChartPanel(QWidget):
         center = self._get(self._chart._center_id) if self._chart._center_id is not None else None
         if not center:
             return
-        dlg = QDialog(self.window())
-        dlg.setWindowTitle("家族树 · 全屏")
+        dlg, lay, _footer = create_popup_dialog(
+            self.window(), "家族树 · 全屏", 1000, 720,
+            scrollable=False, close_text="关闭全屏",
+        )
         dlg.setWindowFlag(Qt.Window)
-        dlg.resize(1000, 720)
-        lay = QVBoxLayout(dlg)
-        lay.setContentsMargins(10, 10, 10, 10)
 
         panel = LineageChartPanel(
             get_person_by_id=self._get,
@@ -440,10 +441,6 @@ class LineageChartPanel(QWidget):
         panel._hint.setText("以中心 ±2 代　·　点击 ⊕ 展开两代　·　双击查看详情　·　Esc 关闭")
         panel.personActivated.connect(self.personActivated.emit)
         lay.addWidget(panel, 1)
-
-        close_btn = QPushButton("关闭全屏")
-        close_btn.clicked.connect(dlg.accept)
-        lay.addWidget(close_btn, 0, Qt.AlignRight)
 
         dlg.showMaximized()
         dlg.exec()

@@ -37,14 +37,35 @@ class SuccessionMixin:
         exclude_ids：不可入选者（如现任皇帝/储君），被排除者整支跳过。
         """
         exclude_ids = exclude_ids or ()
-        for son in self.get_sons_by_birth(person, alive_only=False):
-            if son.id in exclude_ids:
+        seen = {person.id}
+        pending = list(reversed(self.get_sons_by_birth(person, alive_only=False)))
+        while pending:
+            son = pending.pop()
+            if son.id in exclude_ids or son.id in seen:
                 continue
+            seen.add(son.id)
             if son.is_alive:
                 return son
-            heir = self.find_heir_of_line(son, exclude_ids)
-            if heir:
-                return heir
+            pending.extend(reversed(self.get_sons_by_birth(son, alive_only=False)))
+        return None
+
+    def find_title_heir_of_line(self, person, exclude_ids=None):
+        """宗爵专用：帝储整支避让，罪废仅跳过本人，未受罚后裔仍可代位。
+
+        只沿现有 children 父链；过继者属于嗣父，不借 adopted_from
+        回本生支。皇位/储位仍用不含罪废政策的 find_heir_of_line。
+        """
+        exclude_ids = exclude_ids or ()
+        seen = {person.id}
+        pending = list(reversed(self.get_sons_by_birth(person, alive_only=False)))
+        while pending:
+            son = pending.pop()
+            if son.id in exclude_ids or son.id in seen:
+                continue
+            seen.add(son.id)
+            if son.is_alive and not self._is_title_deposed(son):
+                return son
+            pending.extend(reversed(self.get_sons_by_birth(son, alive_only=False)))
         return None
 
     def update_heirs(self):
@@ -58,7 +79,12 @@ class SuccessionMixin:
             is_current_emperor = (p.id == self.current_emperor_pid)
             has_fief = p.is_alive and p.has_title and p.title_rank in (1, 2)
             if p.gender == "M" and (has_fief or is_current_emperor):
-                rightful = self.find_heir_of_line(p)
+                if is_current_emperor:
+                    rightful = self.find_heir_of_line(p)
+                else:
+                    exclude = {pid for pid in (self.current_emperor_pid, self.next_emperor_pid)
+                               if pid is not None}
+                    rightful = self.find_title_heir_of_line(p, exclude_ids=exclude)
                 if rightful and rightful.is_alive:
                     rightful.is_heir = True
 
@@ -69,6 +95,11 @@ class SuccessionMixin:
         emp = self.get_person_by_id(self.current_emperor_pid) if self.current_emperor_pid else None
         if not emp:
             return
+
+        # 旧档可确定的前朝残值：已即位者本人不可能仍是本帝的储君。
+        # 其余缓存不猜归属；无嗣或暂缺候选本身不代表换代。
+        if getattr(self, "crown_prince_pid", None) == emp.id:
+            self.crown_prince_pid = None
 
         # 储君 = 皇帝嫡长子（在世诸子中出生最早者）；若长子已故则由长子一系代位
         rightful = self.find_heir_of_line(emp)
@@ -184,4 +215,3 @@ class SuccessionMixin:
                 return heir.id
             return self.find_collateral_successor(emp)
         return self.find_collateral_successor(emp)
-

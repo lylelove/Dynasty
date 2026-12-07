@@ -194,9 +194,42 @@ class LocalGovMixin:
 
     # —— 查询 ——
 
+    def _local_official_lookup_begin(self):
+        """建立本年度地方官流程专用的 ID 索引，保留重复 ID 首项语义。"""
+        officials = self.local_officials
+        first_by_id = {}
+        for official in officials:
+            first_by_id.setdefault(official.id, official)
+        self._local_official_lookup_state = (
+            officials, len(officials), first_by_id,
+        )
+
+    def _local_official_lookup_end(self):
+        """年度流程结束后丢弃临时索引，避免跨阶段缓存陈旧。"""
+        self.__dict__.pop("_local_official_lookup_state", None)
+
     def get_official_by_id(self, oid):
         if oid is None:
             return None
+        state = getattr(self, "_local_official_lookup_state", None)
+        if state is not None:
+            officials = self.local_officials
+            if state[0] is not officials or state[1] != len(officials):
+                # 地方流程内的招募、贬谪补缺、进士授地方官均向列表追加；
+                # 列表整体替换（如跨系统升迁/读档）亦在此处安全重建。
+                first_by_id = {}
+                for official in officials:
+                    first_by_id.setdefault(official.id, official)
+                state = (officials, len(officials), first_by_id)
+                self._local_official_lookup_state = state
+            try:
+                return state[2].get(oid)
+            except TypeError:
+                # 保留原线性实现对不可哈希查询值的「未找到」行为。
+                for official in officials:
+                    if official.id == oid:
+                        return official
+                return None
         for o in self.local_officials:
             if o.id == oid:
                 return o
@@ -459,6 +492,14 @@ class LocalGovMixin:
         o.exam_origin = getattr(m, "exam_origin", "")
         o.exam_year = getattr(m, "exam_year", None)
         o.origin = getattr(m, "origin", "")
+        # 终身性情与已有字号随人转移；旧数据无可用字段时保留构造默认。
+        personality = getattr(m, "personality", None)
+        if isinstance(personality, list):
+            o.personality = list(personality)
+        for field in ("zi", "nickname", "hao"):
+            value = getattr(m, field, None)
+            if isinstance(value, str):
+                setattr(o, field, value)
         # 党籍随人转移（朋党跨朝堂/地方不因贬谪而脱党）
         o.party_id = getattr(m, "party_id", None)
         # 身份账：继承原朝臣历次 id（含其升迁来源），保证跨系统任意反查
@@ -508,13 +549,17 @@ class LocalGovMixin:
         """每年：老/病/政争去职 → 任期考绩 → 候擢池维护 → 林下终老 → 递补 → 政绩与民变。"""
         if not self.local_posts:
             return
-        self._local_gov_aging_and_exit()
-        self._local_gov_term_reassign()
-        self._pending_court_pool_maintenance()
-        self._local_gov_offstage_deaths()
-        self._local_gov_fill_vacancies()
-        self._local_gov_merit()
-        self._local_gov_events()
+        self._local_official_lookup_begin()
+        try:
+            self._local_gov_aging_and_exit()
+            self._local_gov_term_reassign()
+            self._pending_court_pool_maintenance()
+            self._local_gov_offstage_deaths()
+            self._local_gov_fill_vacancies()
+            self._local_gov_merit()
+            self._local_gov_events()
+        finally:
+            self._local_official_lookup_end()
 
     def _local_gov_aging_and_exit(self):
         for key in list(self.local_posts.keys()):
@@ -530,8 +575,11 @@ class LocalGovMixin:
                 if post in (POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI, POST_FUYIN):
                     shi = f"，谥{o.shihao}" if o.shihao else ""
                     self._append_local_event(
-            fl.local_official_die_text(local_post_display(region, post, seat), o.name, shi),
-        )
+                        fl.local_official_die_text(
+                            local_post_display(region, post, seat), o.name, shi
+                        ),
+                        official=o,
+                    )
                 continue
             if o.age >= LOCAL_RETIRE_AGE:
                 chance = 0.10 + 0.05 * (o.age - LOCAL_RETIRE_AGE)
@@ -540,8 +588,11 @@ class LocalGovMixin:
                     self._remove_local_official(o, key, reason)
                     if post in (POST_ZONGDU, POST_XUNFU, POST_FUYIN):
                         self._append_local_event(
-            fl.local_official_retire_text(local_post_display(region, post, seat), o.name),
-        )
+                            fl.local_official_retire_text(
+                                local_post_display(region, post, seat), o.name
+                            ),
+                            official=o,
+                        )
                     continue
             # 中途：丁忧、病免、劾罢、罢黜
             if random.random() < 0.03:
@@ -663,7 +714,8 @@ class LocalGovMixin:
                 o.awaiting_court = False
                 if o.post in (POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI):
                     self._append_local_event(
-                        f"前{local_official_title(o)}候阙岁久，年齿浸衰，诏许致仕。"
+                        f"前{local_official_title(o)}候阙岁久，年齿浸衰，诏许致仕。",
+                        official=o,
                     )
                 continue
             if self.year - getattr(o, "awaiting_since_year", self.year) >= 6:
@@ -671,7 +723,8 @@ class LocalGovMixin:
                 o.awaiting_court = False
                 if o.post in (POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI):
                     self._append_local_event(
-                        f"前{local_official_title(o)}久候阙下，终不得一官，怏怏归里。"
+                        f"前{local_official_title(o)}久候阙下，终不得一官，怏怏归里。",
+                        official=o,
                     )
 
     def _local_gov_offstage_deaths(self):
@@ -882,8 +935,9 @@ class LocalGovMixin:
                 self.dynasty_hp = max(1.0, self.dynasty_hp - 2)
                 o.merit -= 1
                 self._append_local_event(
-            fl.local_minbian_text(region, o.name),
-        )
+                    fl.local_minbian_text(region, o.name),
+                    official=o,
+                )
 
     # —— 身后谥号 ——
 
@@ -970,12 +1024,22 @@ class LocalGovMixin:
         if event_text:
             self._append_local_event(event_text)
 
-    def _append_local_event(self, text):
-        """地方纪事：结构同 event_happen()，自动流入纪事表。"""
+    def _append_local_event(self, text, official=None):
+        """地方纪事：结构同 event_happen()，自动流入纪事表。
+
+        仅明确绑定人物的退亡、致仕、民变等纪事补入身份账与绝对纪年；
+        纯政区/匿名纪事继续按旧格式落账，供旧档兼容逻辑降级处理。
+        """
         time_str = self.era_time_now()
-        self.event_happened.append({
+        entry = {
             "time": time_str,
             "emperor": self.emperor_zunhao or self.emperor or "",
             "emperor_id": self.emperor_id,
             "event": text,
-        })
+        }
+        official_id = getattr(official, "id", None)
+        official_name = getattr(official, "name", None)
+        if official_id is not None and isinstance(official_name, str) and official_name:
+            entry["year"] = self.year
+            entry["people"] = [{"id": official_id, "name": official_name}]
+        self.event_happened.append(entry)

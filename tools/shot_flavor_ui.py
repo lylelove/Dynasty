@@ -7,6 +7,8 @@ import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from PySide6.QtWidgets import QApplication, QDialog
 
 from main import DynastyApp
@@ -14,6 +16,7 @@ from main import DynastyApp
 app = QApplication(sys.argv)
 window = DynastyApp()
 window.show_end_game_dialog = lambda: None
+window.show_founding_prologue = lambda: None
 window.dynasty_input.setText("明")
 window.emperor_input.setText("朱瞻基")
 window.year_number_input.setText("宣德")

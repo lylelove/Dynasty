@@ -8,6 +8,15 @@
 """
 import random
 
+# 临时展示算即弃：独立取词，不推进年度事件/人物掷定的模拟随机流。
+# 不随 random.seed 重置，不入存档；同一输入反复查看仍可得到不同文案。
+_display_random = random.Random()
+
+
+def _display_pick(*variants):
+    return _display_random.choice(variants) if variants else ""
+
+
 # —— 纪时（开局年定为甲子，与科份干支同法） ——
 
 TIANGAN = "甲乙丙丁戊己庚辛壬癸"
@@ -167,8 +176,10 @@ def assign_mausoleum(used_names):
 
 
 def ling_burial_text(ling):
-    """葬地史笔：「葬于长陵」；无陵（亡国）则「国亡，无所葬」。"""
-    return f"葬于{ling}" if ling else "国亡，无所葬"
+    """葬地史笔：具名则书陵名，池罄空串仍按制葬，None 专记亡国。"""
+    if ling is None:
+        return "国亡，无所葬"
+    return f"葬于{ling}" if ling else "丧葬如制"
 
 
 # —— 年度事件槽位解析（钩住真实人物/政区/朋党） ——
@@ -218,6 +229,54 @@ def _slot_prince(g):
     return random.choice(sons).name if sons else "皇嗣"
 
 
+def _slot_military_general(g):
+    """总兵槽位只认真实武官实席，不将同 ID 宗室当成武官。"""
+    from dynasty.mixins.military import POST_ZONGBING, military_seat_keys
+
+    posts = getattr(g, "military_posts", None) or {}
+    lookup = getattr(g, "get_military_by_id", None)
+    if not posts or not callable(lookup):
+        return "边将"
+    seats = set(military_seat_keys())
+    candidates = []
+    for key, wid in posts.items():
+        if key not in seats or key[1] != POST_ZONGBING or not wid:
+            continue
+        w = lookup(wid)
+        if (w is not None and w.is_alive and not w.retired
+                and w.post == POST_ZONGBING and w.station == key[0] and w.name):
+            candidates.append(w)
+    return random.choice(candidates).name if candidates else "边将"
+
+
+def _slot_court_minister(g, shangshu=False):
+    """朝臣槽位只从实席取名；宗室与朝臣的数字 ID 可合法重叠。"""
+    from dynasty.mixins.court import ALL_POSTS
+
+    fallback = "大臣" if shangshu else "台臣"
+    posts = getattr(g, "court_posts", None) or {}
+    lookup = getattr(g, "get_minister_by_id", None)
+    if not posts or not callable(lookup):
+        return fallback
+    # 尚书保留席位顺序；名臣仍先对全部席位（含虚位）抽一次完整排列。
+    candidates = (posts.items() if shangshu else
+                  ((None, mid) for mid in random.sample(list(posts.values()), len(posts))))
+    for post, mid in candidates:
+        if shangshu and (post not in ALL_POSTS or "尚书" not in post):
+            continue
+        m = lookup(mid) if mid else None
+        if m is None or not m.is_alive or m.retired:
+            continue
+        actual_post = m.post
+        if actual_post not in ALL_POSTS or posts.get(actual_post) != mid:
+            continue
+        if shangshu and actual_post != post:
+            continue
+        if m.name:
+            return m.name
+    return fallback
+
+
 _SLOT_RESOLVERS = {
     "{省}": lambda g: _random_province(),
     "{府}": lambda g: _random_fu(),
@@ -225,21 +284,8 @@ _SLOT_RESOLVERS = {
         (sh.name if (sh := g.get_shoufu()) is not None else "") or "辅臣"
         if hasattr(g, "get_shoufu") else "辅臣"
     ),
-    "{尚书}": lambda g: (
-        next(
-            (m.name for post, mid in (g.court_posts or {}).items()
-             if "尚书" in post and mid and (m := g.get_person_by_id(mid))
-             and m.is_alive and not m.retired),
-            "大臣",
-        ) if hasattr(g, "court_posts") else "大臣"
-    ),
-    "{名臣}": lambda g: (
-        next(
-            (m.name for mid in random.sample(list(g.court_posts.values()), len(g.court_posts))
-             if mid and (m := g.get_person_by_id(mid)) and m.is_alive and not m.retired),
-            "台臣",
-        ) if getattr(g, "court_posts", None) else "台臣"
-    ),
+    "{尚书}": lambda g: _slot_court_minister(g, shangshu=True),
+    "{名臣}": _slot_court_minister,
     "{巡抚}": lambda g: (
         next(
             (o.name for o in g.local_officials
@@ -273,13 +319,7 @@ _SLOT_RESOLVERS = {
              if p.is_alive and p.has_title and p.title_rank == 1 and p.title_name]
         ) if getattr(g, "people", None) else "藩王"
     ),
-    "{将}": lambda g: (
-        (lambda gens: random.choice(gens).name if gens else "边将")(
-            [g.get_person_by_id(mid) for (_s, post, _i), mid in (g.military_posts or {}).items()
-             if post == "总兵" and mid and (w := g.get_person_by_id(mid))
-             and w.is_alive and not w.retired]
-        ) if getattr(g, "military_posts", None) else "边将"
-    ),
+    "{将}": _slot_military_general,
     "{渠帅}": lambda g: (
         (lambda act: random.choice(act).leader_name if act else "剧寇")(
             [r for r in g.rebels if getattr(r, "status", "") == "猖獗"]
@@ -316,10 +356,26 @@ DIM_COMMENT_POOLS = {
         "敝": ["连岁凶荒，民不聊生", "加派不息，贫者流徙", "千里萧条，烟火稀疏"],
     },
     "吏治": {
-        "殷": ["群吏奉法，政平讼理", "台察振肃，贪墨敛手", "铨选得人，官守其职"],
-        "平": ["守令循常，簿书无壅", "为吏者奉行之而已"],
-        "耗": ["请托渐开，案牍生弊", "州县多旷职，狱讼多淹"],
-        "敝": ["贿赂公行，贤否倒置", "蠹吏盈庭，纲纪荡然"],
+        "殷": [
+            "群吏奉法，政平讼理", "台察振肃，贪墨敛手", "铨选得人，官守其职",
+            "有司申明条教，守令各循职掌", "巡按按部察吏，州县不敢慢公事",
+            "案牍有程，狱讼听断多得其平",
+        ],
+        "平": [
+            "守令循常，簿书无壅", "为吏者奉行之而已",
+            "州县照例办事，未见显著阙失", "文移往来尚有常度，吏民各守其分",
+            "考课循格而行，郡县政务大抵如常",
+        ],
+        "耗": [
+            "请托渐开，案牍生弊", "州县多旷职，狱讼多淹",
+            "吏胥因缘为市，守令催科之外少问民隐", "词讼积压未清，里甲相率告困",
+            "铨察多失其平，贪墨之风渐不可禁",
+        ],
+        "敝": [
+            "贿赂公行，贤否倒置", "蠹吏盈庭，纲纪荡然",
+            "有司上下相蒙，讼者无由自达", "吏胥把持文案，民间有冤莫诉",
+            "守令废弛，催科与科索并行，闾里不堪其扰",
+        ],
     },
     "军备": {
         "殷": ["边储充实，士马腾骧", "墩堡修完，烽燧相望", "将帅得人，行伍肃然"],
@@ -343,7 +399,7 @@ def dim_comment(name, value):
         return ""
     v = value if isinstance(value, (int, float)) else 0
     band = "殷" if v >= 75 else "平" if v >= 50 else "耗" if v >= 30 else "敝"
-    return random.choice(pools[band])
+    return _display_random.choice(pools[band])
 
 
 def trend_arrow(delta):
@@ -409,13 +465,14 @@ def emperor_death_text(age, miaohao, shihao, ling=""):
         if shihao:
             parts.append(f"谥曰{shihao}")
         text += "群臣上" + "、".join(parts) + "。"
-    # 葬地史笔：寻常之崩书「葬于某陵」，亡国则书「国亡，无所葬」
+    # 空串仅为陵名池罄，不作亡国；None 方书「国亡，无所葬」。
     text += ling_burial_text(ling) + "。"
     return text
 
 
-# 即位：rel_kind 由继统关系定（crown 储君 / son 皇子 / brother 兄终弟及 /
-# grandson 代位皇孙 / collateral 旁支入继）
+# 即位：rel_kind 由继统关系定（crown 储君 / son 皇子 / elder_brother 皇兄 /
+# younger_brother 皇弟 / grandson 代位皇孙 / collateral 旁支入继）。
+# 旧 brother 未知长幼，沿未知类别兜底为中性旁支，不猜作皇弟。
 ACCESSION_TEXTS = {
     "crown": [
         "皇太子{name}即皇帝位，建元「{year}」{tail}，大赦天下。",
@@ -425,7 +482,11 @@ ACCESSION_TEXTS = {
         "皇子{name}奉大行皇帝遗诏入承大统，建元「{year}」{tail}，大赦天下。",
         "以皇子{name}嗣皇帝位，建元「{year}」{tail}。",
     ],
-    "brother": [
+    "elder_brother": [
+        "奉皇兄{name}即皇帝位，建元「{year}」{tail}。",
+        "以皇兄{name}入继大统，建元「{year}」{tail}，礼官具登极仪以闻。",
+    ],
+    "younger_brother": [
         "兄终弟及，奉皇弟{name}即皇帝位，建元「{year}」{tail}。",
         "以皇弟{name}入继大统，建元「{year}」{tail}，礼官具登极仪以闻。",
     ],
@@ -443,7 +504,9 @@ ACCESSION_TEXTS = {
 def accession_text(name, year, rel_kind, age, is_crown=False):
     """即位纪事：继统名分 + 建元（附年号释义）+ 冲龄之注。"""
     kind = rel_kind if rel_kind in ACCESSION_TEXTS else "collateral"
-    if is_crown and "crown" in ACCESSION_TEXTS:
+    # 关系身份优先于「曾立储」布尔值：代位皇孙虽曾被内部储位流程
+    # 标作太子，登极仍须使用 grandson 文案；只有亲子储承才称皇太子。
+    if is_crown and kind == "son" and "crown" in ACCESSION_TEXTS:
         kind = "crown"
     meaning = nianhao_meaning(year)
     tail = f"，{meaning}" if meaning else ""
@@ -619,21 +682,60 @@ def shichen_yu_fall(dynasty, dynasty_age, emperor_count, reason):
 
 # —— 人物考语（详情弹窗一句史评） ——
 
-KAO_MILITARY_TOP = ["骁果善战，威行边徼", "临阵身先，士乐为用", "沉毅有大将略"]
+KAO_MILITARY_TOP = [
+    "骁果善战，威行边徼", "临阵身先，士乐为用", "沉毅有大将略",
+    "临机审势，号令简明", "持重而知进退，部伍服其节制",
+    "习于军旅，处变而不失其度",
+]
 KAO_YINZHI = [
     "性深阻有城府，人莫测其际", "外若坦夷，中实深刻", "多机数，喜怒不形于色",
+    "言笑不形喜愠，临事每留余地", "处同列之间，常以静默观其向背",
+    "外示宽和，胸中自有筹算",
 ]
 KAO_GENGZHI = [
     "遇事敢言，无所回隐", "峭直不阿，以风节自将", "亢直好面折，同列多惮之",
+    "论事据理，不肯随声附和", "闻有阙失，虽涉权贵亦直陈之",
+    "持论峻切，未尝以私意改其所守",
 ]
-KAO_ABILITY_TOP_BAD = ["才具雄伟而行己不羁", "器干开敏，然少检束"]
-KAO_ABILITY_TOP = ["材略雄伟", "器识宏深", "才兼文武"]
-KAO_AMBITIOUS = ["志大而锐于进", "热中功名，勇于任事", "夤缘希进，所至有声"]
-KAO_INTEGRITY_TOP = ["清操绝俗", "风裁峻整", "清介自守，不苟取与"]
-KAO_ABILITY_MID = ["才猷练达", "明习故事", "勤于其职"]
-KAO_INTEGRITY_LOW = ["清誉有亏，物议薄之", "操行不饬，为清议所抑"]
-KAO_STEADY = ["谨饬自将", "循资守职", "雅饬无大过"]
-KAO_PLAIN = ["才具平平", "守常而无所短长", "碌碌无所表见"]
+KAO_ABILITY_TOP_BAD = [
+    "才具雄伟而行己不羁", "器干开敏，然少检束",
+    "才足任繁剧，持身却少顾忌", "临事多有断制，独行己未能谨饬",
+]
+KAO_ABILITY_TOP = [
+    "材略雄伟", "器识宏深", "才兼文武",
+    "识虑周详，临政能决其大端", "应务敏给，繁剧之事亦可办治",
+    "通达时务，遇事能持其要",
+]
+KAO_AMBITIOUS = [
+    "志大而锐于进", "热中功名，勇于任事", "夤缘希进，所至有声",
+    "务求自见，遇有差遣辄先请行", "锐意进取，声名每先于资望",
+    "好以事功自许，不甘居人后",
+]
+KAO_INTEGRITY_TOP = [
+    "清操绝俗", "风裁峻整", "清介自守，不苟取与",
+    "居官守约，馈遗一概不受", "持身有度，取予之间尤谨",
+    "不以势利易其操，清议称之",
+]
+KAO_ABILITY_MID = [
+    "才猷练达", "明习故事", "勤于其职",
+    "熟于案牍，处置多循成法", "条理尚明，所司事务鲜有稽迟",
+    "遇事能守常度，亦知通融其宜",
+]
+KAO_INTEGRITY_LOW = [
+    "清誉有亏，物议薄之", "操行不饬，为清议所抑",
+    "交游请托颇多，时论以为未清", "取予之间不甚自持，乡评少所称许",
+    "居官未能远嫌，议者每以此短之",
+]
+KAO_STEADY = [
+    "谨饬自将", "循资守职", "雅饬无大过",
+    "奉职循常，举止不失绳墨", "持身谨厚，未闻显著过失",
+    "安于职分，所行大抵平允",
+]
+KAO_PLAIN = [
+    "才具平平", "守常而无所短长", "碌碌无所表见",
+    "循例供职，未见卓异之举", "随众奉行，难称有独到之识",
+    "居官仅守常程，声名不出闾里",
+]
 
 
 def person_kao(ability, ambition=None, integrity=None, military=False, personality=None):
@@ -651,26 +753,26 @@ def person_kao(ability, ambition=None, integrity=None, military=False, personali
     pers = [p for p in (personality or []) if isinstance(p, str)]
 
     if military and ab >= 8:
-        return random.choice(KAO_MILITARY_TOP)
+        return _display_random.choice(KAO_MILITARY_TOP)
     if "阴鸷" in pers and ab >= 6:
-        return random.choice(KAO_YINZHI)
+        return _display_random.choice(KAO_YINZHI)
     if "耿直" in pers and ab >= 5 and not (ig is not None and ig <= 3):
-        return random.choice(KAO_GENGZHI)
+        return _display_random.choice(KAO_GENGZHI)
     if ab >= 8 and ig is not None and ig <= 3:
-        return random.choice(KAO_ABILITY_TOP_BAD)
+        return _display_random.choice(KAO_ABILITY_TOP_BAD)
     if ab >= 8:
-        return random.choice(KAO_ABILITY_TOP)
+        return _display_random.choice(KAO_ABILITY_TOP)
     if am is not None and am >= 8 and ab >= 6:
-        return random.choice(KAO_AMBITIOUS)
+        return _display_random.choice(KAO_AMBITIOUS)
     if ig is not None and ig >= 8:
-        return random.choice(KAO_INTEGRITY_TOP)
+        return _display_random.choice(KAO_INTEGRITY_TOP)
     if ab >= 6:
-        return random.choice(KAO_ABILITY_MID)
+        return _display_random.choice(KAO_ABILITY_MID)
     if ig is not None and ig <= 2:
-        return random.choice(KAO_INTEGRITY_LOW)
+        return _display_random.choice(KAO_INTEGRITY_LOW)
     if ab >= 4:
-        return random.choice(KAO_STEADY)
-    return random.choice(KAO_PLAIN)
+        return _display_random.choice(KAO_STEADY)
+    return _display_random.choice(KAO_PLAIN)
 
 
 # —— 天人感应：灾异·祥瑞词池（见 mixins/omen.py 年度结算） ——
@@ -818,6 +920,11 @@ def shoufu_appoint_text(name):
         f"拜{name}为内阁首辅，总揽机务。",
         f"进{name}为首辅，票拟皆出其手，百官聿从。",
         f"诏{name}居首揆，入预机务，朝野属望。",
+        f"命{name}居内阁首辅之任，章奏票拟皆令参详。",
+        f"以{name}为首辅，列阁臣之长，参决中外机务。",
+        f"诏拜{name}入阁秉政，居揆席而综理章奏。",
+        f"首辅之任以{name}当之，诏下，百司知所禀承。",
+        f"进{name}为内阁首辅，机务所关，悉令共裁。",
     )
 
 
@@ -833,6 +940,9 @@ def shoufu_die_text(name, zeng, shi):
         f"内阁首辅{name}卒于任上，帝辍朝三日{zeng}{shi}。",
         f"首辅{name}薨于位，上震悼，赐祭葬如制{zeng}{shi}。",
         f"内阁首辅{name}卒，恤典有加{zeng}{shi}，廷臣临吊焉。",
+        f"揆席{name}卒于任，讣闻入朝，朝廷举哀{zeng}{shi}。",
+        f"首辅{name}薨，内阁失其长，诏所司议恤{zeng}{shi}。",
+        f"内阁首辅{name}卒，廷臣奉讣以闻，恤典从优{zeng}{shi}。",
     )
 
 
@@ -840,6 +950,8 @@ def shoufu_sudden_text(name, zeng, shi):
     return pick(
         f"内阁首辅{name}暴卒于任上，朝野骇愕{zeng}{shi}。",
         f"首辅{name}晨起视草，疾作而卒，中外骇愕{zeng}{shi}。",
+        f"首辅{name}猝然卒于任所，讣至，朝野相顾惊愕{zeng}{shi}。",
+        f"内阁首辅{name}遽尔长逝，机务一时失其主持{zeng}{shi}。",
     )
 
 
@@ -1197,6 +1309,13 @@ def exam_session_text(enke_txt, chief_txt, total, zy, bangyan, tanhua):
         f"{enke_txt}开科取士，{chief_txt}知贡举，闱中衡文，得士{total}人。"
         f"金榜传胪：状元{zy}、榜眼{bangyan}、探花{tanhua}，一甲俱入翰林，"
         f"士林荣之。",
+        f"{enke_txt}会试既竣，{chief_txt}等校文定次，取中{total}人。"
+        f"廷试传胪，{zy}居一甲第一，{bangyan}、{tanhua}依次列一甲二、三名，"
+        f"依制授职于翰林。",
+        f"{enke_txt}春闱录取贡士{total}，{chief_txt}主持校阅。"
+        f"殿廷唱名，{zy}为状元，{bangyan}为榜眼，{tanhua}为探花，榜示礼部。",
+        f"{enke_txt}{chief_txt}典试，校定中式者{total}人；廷试后，"
+        f"{zy}、{bangyan}、{tanhua}分膺一甲三名，传胪之礼毕。",
     )
 
 
@@ -1268,6 +1387,10 @@ def local_official_die_text(post_disp, name, shi):
     return pick(
         f"{post_disp}{name}卒于任，吏民巷哭{shi}。",
         f"{post_disp}{name}以疾卒于官{shi}，属吏百姓哭送于道。",
+        f"{post_disp}{name}卒于官舍，讣告所至，吏民为之悼惜{shi}。",
+        f"{post_disp}{name}在任而卒，治丧之际，乡民相率致哀{shi}。",
+        f"{post_disp}{name}以疾终于官次，僚属具状闻于上{shi}。",
+        f"{post_disp}{name}卒于任所，属吏奉柩归里，士民送之{shi}。",
     )
 
 
@@ -1275,6 +1398,10 @@ def local_official_retire_text(post_disp, name):
     return pick(
         f"{post_disp}{name}上疏乞骸骨，帝优诏许之。",
         f"{post_disp}{name}以老病求去，温旨慰留不得，赐驰驿归。",
+        f"{post_disp}{name}年老上章乞休，诏许致仕，仍给驿以归。",
+        f"{post_disp}{name}再疏求退，朝廷念其年劳，准其解任。",
+        f"{post_disp}{name}以疾陈情乞归，温诏允其所请。",
+        f"{post_disp}{name}自陈衰病，不堪职事，奉旨致仕还乡。",
     )
 
 
@@ -1282,6 +1409,10 @@ def local_minbian_text(region, name):
     return pick(
         f"{region}民变，乱民焚州破县，巡抚{name}调度无方。",
         f"{region}奸民啸聚起事，燔官署、戕吏胥，巡抚{name}弹压失宜。",
+        f"{region}盗众聚而为乱，州县告急，巡抚{name}未能遏其锋。",
+        f"{region}郡邑警闻，乱众乘隙滋蔓，巡抚{name}抚剿失宜。",
+        f"{region}民乱相仍，官府驰报，巡抚{name}调兵应接不及。",
+        f"{region}盗起郡县，闾里骚然，巡抚{name}处置乖方。",
     )
 
 
@@ -1532,12 +1663,12 @@ def court_summary_text(shoufu_name, shoufu_tenure, n_gechen, n_vacant, n_parties
     """朝堂形势：首辅秉政几年、阁臣几员、部院虚实与党势。"""
     if shoufu_name:
         if shoufu_tenure >= 2:
-            head = pick(
+            head = _display_pick(
                 f"首辅{shoufu_name}秉政{cn_num(shoufu_tenure)}年",
                 f"揆席以{shoufu_name}为长，已{cn_num(shoufu_tenure)}年",
             )
         else:
-            head = pick(
+            head = _display_pick(
                 f"首辅{shoufu_name}新秉国政",
                 f"{shoufu_name}初为首辅，朝野属望",
             )
@@ -1555,10 +1686,15 @@ def court_summary_text(shoufu_name, shoufu_tenure, n_gechen, n_vacant, n_parties
 
 def local_summary_text(lizhi_value):
     """地方形势：封疆守令之设与吏治评语。"""
-    head = pick(
+    head = _display_pick(
         f"两京一十三省，督抚郡守咸有其人",
         f"封疆守令列郡皆置，章奏以时上",
         f"疆圉晏然，郡县奉法如故",
+        f"巡抚总理一省，藩臬分司钱谷刑名，府县承流宣化",
+        f"布政使司掌钱谷，按察使司理刑名，府州县各有攸司",
+        f"省中章奏由督抚综核，府县词讼与赋役各循成规",
+        f"封疆诸司以巡抚为统摄，布按二司分治民政与刑名",
+        f"知府总理一府，同知通判佐之，州县文移各循旧章",
     )
     return f"{head}；{dim_comment('吏治', lizhi_value)}。"
 
@@ -1571,7 +1707,7 @@ def military_summary_text(n_jue, n_vacant_zongbing, junbei_value):
     if n_vacant_zongbing:
         parts.append(f"九边总兵虚位{cn_num(n_vacant_zongbing)}处，烽燧不警")
     else:
-        parts.append(pick("九边总兵悉在镇", "边镇帅臣各守其地"))
+        parts.append(_display_pick("九边总兵悉在镇", "边镇帅臣各守其地"))
     return "；".join(parts) + f"。{dim_comment('军备', junbei_value)}。"
 
 
@@ -1596,7 +1732,7 @@ def fiscal_summary_text(income, expense, treasury, mine_tax=False, extra_tax=Fal
             break
     text = (
         f"岁入 {income:.0f} 万两　·　岁出 {expense:.0f} 万两　·　"
-        f"帑藏 {treasury:.0f} 万两，{grade_word}——{random.choice(comments)}"
+        f"帑藏 {treasury:.0f} 万两，{grade_word}——{_display_random.choice(comments)}"
     )
     if mine_tax:
         text += "　·　矿监税使在征"
@@ -1678,9 +1814,10 @@ def consort_promote_text(name, old_title, new_title):
     )
 
 
-def consort_birth_promote_text(name, new_title):
-    """母以子贵：「以皇子生，进位贵妃」。"""
-    return f"以皇子之贵，进{name}为{new_title}，母以子贵，宠冠六宫。"
+def consort_birth_promote_text(name, new_title, child_gender="M"):
+    """出生晋位之笔：按本次皇嗣性别称皇子或皇女。"""
+    child_title = "皇女" if child_gender == "F" else "皇子"
+    return f"以{child_title}之贵，进{name}为{new_title}，母以子贵，宠冠六宫。"
 
 
 def consort_cool_text(name, title):
@@ -1731,12 +1868,12 @@ def qiuyan_edict_text():
 def rice_price_text(minli):
     """京师米价四档：随民力丰歉而腾贱。"""
     if minli >= 75:
-        return pick("米价平减，仓廪有备", "斗米三十钱，民间殷足")
+        return _display_pick("米价平减，仓廪有备", "斗米三十钱，民间殷足")
     if minli >= 50:
         return "米价中平，市肆如常"
     if minli >= 30:
-        return pick("米价渐腾，贫民艰食", "斗米百钱，闾阎多叹")
-    return pick("米价腾贵，斗米千钱", "粮道梗塞，米珠薪桂")
+        return _display_pick("米价渐腾，贫民艰食", "斗米百钱，闾阎多叹")
+    return _display_pick("米价腾贵，斗米千钱", "粮道梗塞，米珠薪桂")
 
 
 MINYAO_BY_BAND = {
@@ -1762,7 +1899,7 @@ MINYAO_BY_BAND = {
 def minyao_text(minli):
     """民谚：采一时之谣以观民瘼（民力四档各备数语）。"""
     band = "丰" if minli >= 75 else "平" if minli >= 50 else "苦" if minli >= 30 else "乱"
-    return random.choice(MINYAO_BY_BAND[band])
+    return _display_random.choice(MINYAO_BY_BAND[band])
 
 
 def livelihood_summary_text(minli, caifu):
@@ -1777,27 +1914,27 @@ def liezhuan_comment(merit=0, shihao="", disgraced=False, military=False):
     """人物列传收束一句：勋劳/饰终/罪废分途。"""
     merit = merit if isinstance(merit, (int, float)) else 0
     if disgraced:
-        return pick(
+        return _display_pick(
             "晚节不终，士林惜之。",
             "虽有才具，卒以罪去，君子病之。",
         )
     if merit >= 8:
-        return pick(
+        return _display_pick(
             "勋勤懋著，为一代之冠。",
             "匡济之功，简在帝心。",
         )
     if merit >= 4:
-        return pick(
+        return _display_pick(
             "仕宦有声，克举其职。",
             "练达政务，朝野倚重。",
         )
     if shihao:
-        return pick(
+        return _display_pick(
             "身没而名不泯，饰终之典甚备。",
             "生荣死哀，谥以华衮。",
         )
     verb = "行阵" if military else "仕途"
-    return pick(
+    return _display_pick(
         f"{verb}碌碌，无所表见。",
         "循资而进，以序迁至大官而已。",
     )
@@ -1844,6 +1981,9 @@ def party_attack_win_text(party_name, title, target, rival_name):
     return pick(
         f"{party_name}交章弹劾{title}{target}，诏罢其职，{rival_name}之势稍沮。",
         f"{party_name}交章弹劾{title}{target}，章疏日上，帝为罢之，{rival_name}夺气。",
+        f"{party_name}连疏论{title}{target}，诏令解职，{rival_name}一时失其声援。",
+        f"{party_name}劾{title}{target}，廷议既定，罢其现职，{rival_name}势为之衰。",
+        f"{party_name}以章疏攻{title}{target}得直，奉旨罢任，{rival_name}无以自解。",
     )
 
 
@@ -1851,6 +1991,9 @@ def party_attack_fail_text(party_name, title, target):
     return pick(
         f"{party_name}攻{title}{target}不克，反遭切责，其党稍沮。",
         f"{party_name}疏劾{title}{target}不中，反坐诬罔，士气为沮。",
+        f"{party_name}交章攻{title}{target}，帝不纳其言，反加诘责。",
+        f"{party_name}论劾{title}{target}未见施行，言者因而受切责。",
+        f"{party_name}以章疏劾{title}{target}，廷议不从，其党声势稍挫。",
     )
 
 
@@ -1874,6 +2017,9 @@ def party_jingcha_clear_text(names):
     return pick(
         f"京察之典奉行，计典澄明，{names}以「疲软不任事」坐黜，吏治为之一肃。",
         f"计典当途，不问党籍，{names}皆自陈去，都人谓之澄汰。",
+        f"京察按例核诸曹勤惰，{names}以不称职黜退，朝议谓去留得当。",
+        f"察典既行，百官考语具上，{names}以任事无状罢归，未涉党争。",
+        f"吏部会同都察院察核京官，{names}考语居下，奉旨黜退。",
     )
 
 
@@ -1882,6 +2028,9 @@ def party_jingcha_strife_text(party_name, names):
         f"京察之典，{party_name}把持之，{names}坐以「不谨」论黜，"
         f"察典为党争之具，清议哗然。",
         f"{party_name}把持察典以逐异己，{names}坐「浮躁」黜，物论冤之。",
+        f"京察方举，{party_name}挟私定考，{names}以微过坐黜，士论不平。",
+        f"{party_name}借察典排斥异己，{names}列在黜退之中，朝议多有异词。",
+        f"计典未能持平，{party_name}主其议，{names}被坐以考语不谨而罢。",
     )
 
 
@@ -2129,4 +2278,4 @@ def jiaoyou_jibe(rival):
     """政敌一句（交游行末笔）；rival 为对方姓名。"""
     if not rival:
         return ""
-    return random.choice(JIAOYOU_JIBES).format(rival=rival)
+    return _display_random.choice(JIAOYOU_JIBES).format(rival=rival)

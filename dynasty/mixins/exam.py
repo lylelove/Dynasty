@@ -129,10 +129,15 @@ class ExamMixin:
         return None
 
     def get_waiting_scholars(self):
-        """候铨进士（在世且未释褐未出局）。"""
+        """本年可铨进士；补缺早于池维护，须按实龄排除已到天年/逾龄者。
+
+        这里只筛选，不提前落状态或闭账，仍由年度池维护统一办理。
+        """
         return [
             s for s in self.scholars
             if s.is_alive and s.status == SCHOLAR_STATUS_WAITING
+            and self.year - s.birth_year < s.death_age
+            and self.year - s.birth_year <= SCHOLAR_AGED_OUT_AGE
         ]
 
     def scholar_exam_origin(self, s):
@@ -426,6 +431,8 @@ class ExamMixin:
         o.exam_origin = self.scholar_exam_origin(s)
         o.exam_year = s.exam_year
         o.origin = s.origin
+        if isinstance(getattr(s, "zi", None), str) and s.zi.strip():
+            o.zi = s.zi
         o.person_ids = set(s.person_ids) | {o.id}
         # 初等官职履历随人转入（现任以「升迁」闭合）
         self.carry_junior_terms(s, o)
@@ -482,6 +489,8 @@ class ExamMixin:
         m.exam_origin = self.scholar_exam_origin(s)
         m.exam_year = s.exam_year
         m.origin = s.origin
+        if isinstance(getattr(s, "zi", None), str) and s.zi.strip():
+            m.zi = s.zi
         m.person_ids = set(s.person_ids) | {m.id}
         self._apply_post_ability_floor(m, post)
         # 初等官职履历随人转入（现任以「升迁」闭合）

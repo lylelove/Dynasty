@@ -10,7 +10,7 @@ from dynasty.models import Minister
 from dynasty.mixins.career import combined_jiaxian
 from dynasty import flavor as fl
 
-# 官职（明制）：内阁三级 + 六部 + 九卿（七员）+ 卿贰/寺监/翰苑/科道（十七员），共 35 职
+# 官职（明制）：既有内阁、六部、九卿、卿贰、寺监、翰苑、科道，及各衙门属官。
 POST_SHOUFU = "首辅"
 POST_CIFU = "次辅"
 QUNFU_POSTS = ["群辅一", "群辅二", "群辅三"]   # 内阁大学士（不分先后，界面统称群辅）
@@ -23,10 +23,17 @@ POST_YUSHI_LEFT = "左都御史"
 POST_YUSHI_RIGHT = "右都御史"
 FUDUYUSHI_POSTS = ["左副都御史", "右副都御史"]
 POST_TONGZHENGSHI = "通政使"
+POST_TONGZHENG_RIGHT = "右通政"
+POST_TONGZHENG_LEFT_COUNCILLOR = "左参议"
+POST_TONGZHENG_RIGHT_COUNCILLOR = "右参议"
 POST_DALISIQING = "大理寺卿"
+POST_DALISHAOQING = "大理寺少卿"
 POST_TAICHANG = "太常寺卿"
+POST_TAICHANG_SHAOQING = "太常寺少卿"
 POST_GUANGLU = "光禄寺卿"
+POST_GUANGLU_SHAOQING = "光禄寺少卿"
 POST_HONGLU = "鸿胪寺卿"
+POST_HONGLU_SHAOQING = "鸿胪寺少卿"
 JIUQING_EXTRA_POSTS = [
     POST_YUSHI_LEFT, POST_YUSHI_RIGHT, POST_TONGZHENGSHI, POST_DALISIQING,
     POST_TAICHANG, POST_GUANGLU, POST_HONGLU,
@@ -42,10 +49,24 @@ POST_SHANGBAO = "尚宝司卿"
 POST_SHAOZHANSHI = "少詹事"
 POST_ZUOSHUZI = "左庶子"
 POST_DOUJISHIZHONG = "都给事中"
+POST_TAIPU_SHAOQING = "太仆寺少卿"
+TONGZHENG_DEPUTIES = [
+    POST_TONGZHENG_RIGHT,
+    POST_TONGZHENG_LEFT_COUNCILLOR,
+    POST_TONGZHENG_RIGHT_COUNCILLOR,
+]
+TEMPLE_DEPUTIES = [
+    POST_DALISHAOQING,
+    POST_TAICHANG_SHAOQING,
+    POST_GUANGLU_SHAOQING,
+    POST_HONGLU_SHAOQING,
+    POST_TAIPU_SHAOQING,
+]
 QINGYI_POOL = SIX_DEPUTIES + FUDUYUSHI_POSTS + [
     POST_HANLIN, POST_ZHANSHI, POST_TAIPU,
     POST_JIJIU, POST_QINTIAN, POST_SHANGBAO,
     POST_SHAOZHANSHI, POST_ZUOSHUZI, POST_DOUJISHIZHONG,
+    *TONGZHENG_DEPUTIES, *TEMPLE_DEPUTIES,
 ]
 ALL_POSTS = (
     [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS + SIX_MINISTRIES
@@ -70,13 +91,21 @@ POST_PINJI = {
     POST_YUSHI_RIGHT: "正二品",
     **{p: "正三品" for p in FUDUYUSHI_POSTS},
     POST_TONGZHENGSHI: "正三品",
+    POST_TONGZHENG_RIGHT: "正四品",
+    POST_TONGZHENG_LEFT_COUNCILLOR: "正五品",
+    POST_TONGZHENG_RIGHT_COUNCILLOR: "正五品",
     POST_DALISIQING: "正三品",
+    POST_DALISHAOQING: "正四品",
     POST_TAICHANG: "正三品",
+    POST_TAICHANG_SHAOQING: "正四品",
     POST_GUANGLU: "从三品",
+    POST_GUANGLU_SHAOQING: "从四品",
     POST_HONGLU: "正四品",
+    POST_HONGLU_SHAOQING: "从五品",
     POST_HANLIN: "正五品",
     POST_ZHANSHI: "正三品",
     POST_TAIPU: "从三品",
+    POST_TAIPU_SHAOQING: "从四品",
     POST_JIJIU: "从四品",
     POST_QINTIAN: "正五品",
     POST_SHANGBAO: "正五品",
@@ -153,6 +182,10 @@ def post_display(post):
         return f"都察院{post}"
     if post == POST_HANLIN:
         return "翰林院掌院学士"
+    if post in TONGZHENG_DEPUTIES:
+        return f"通政司{post}"
+    if post in TEMPLE_DEPUTIES:
+        return post
     if post == POST_ZHANSHI:
         return "詹事府詹事"
     if post == POST_SHAOZHANSHI:
@@ -203,9 +236,116 @@ class CourtMixin:
 
     # —— 查询 ——
 
+    def _court_lookup_begin(self):
+        """建立一次递补链使用的短生命周期朝臣/席位索引。
+
+        朝廷递补会在同一年内反复按 id 找朝臣，并检查身份账是否已占
+        其它实席。索引只在 ``_court_fill_vacancies`` 的调用栈内存在，
+        不写入游戏状态，因而不会跨年或跨读档变陈旧。
+        """
+        self._court_active_minister_lookup = {}
+        self._court_active_minister_source = self.ministers
+        self._court_active_minister_count = 0
+        self._court_active_court_posts_source = self.court_posts
+        for minister in self.ministers:
+            # 保持原线性查找的语义：重复 id 时取列表中第一个对象。
+            self._court_active_minister_lookup.setdefault(minister.id, minister)
+            self._court_active_minister_count += 1
+        self._court_active_seat_ids = {}
+        self._court_active_identity_posts = {}
+        for post, holder_id in (getattr(self, "court_posts", None) or {}).items():
+            self._court_lookup_set_post(post, holder_id)
+
+    def _court_lookup_rebuild(self):
+        """列表被替换时，按当前朝臣列表重建递补链索引。"""
+        self._court_active_minister_lookup = {}
+        self._court_active_minister_source = self.ministers
+        self._court_active_minister_count = 0
+        self._court_active_court_posts_source = self.court_posts
+        for minister in self.ministers:
+            self._court_active_minister_lookup.setdefault(minister.id, minister)
+            self._court_active_minister_count += 1
+        self._court_active_seat_ids = {}
+        self._court_active_identity_posts = {}
+        for post, holder_id in (getattr(self, "court_posts", None) or {}).items():
+            self._court_lookup_set_post(post, holder_id)
+
+    def _court_lookup_ensure_current(self):
+        lookup = getattr(self, "_court_active_minister_lookup", None)
+        if lookup is None:
+            return
+        if (
+            getattr(self, "_court_active_minister_source", None) is not self.ministers
+            or getattr(self, "_court_active_court_posts_source", None) is not self.court_posts
+            or len(self.ministers) < self._court_active_minister_count
+        ):
+            self._court_lookup_rebuild()
+            return
+        start = self._court_active_minister_count
+        for minister in self.ministers[start:]:
+            lookup.setdefault(minister.id, minister)
+        self._court_active_minister_count = len(self.ministers)
+
+    def _court_lookup_end(self):
+        """销毁递补链临时索引，避免其成为可存档的派生状态。"""
+        for name in (
+            "_court_active_minister_lookup",
+            "_court_active_minister_source",
+            "_court_active_minister_count",
+            "_court_active_court_posts_source",
+            "_court_active_seat_ids",
+            "_court_active_identity_posts",
+        ):
+            self.__dict__.pop(name, None)
+
+    def _court_lookup_register_minister(self, minister):
+        """把递补过程中追加的朝臣加入临时 ID 索引。"""
+        lookup = getattr(self, "_court_active_minister_lookup", None)
+        if lookup is not None:
+            # 与 get_minister_by_id 的列表顺序语义一致，不覆盖首个对象。
+            lookup.setdefault(minister.id, minister)
+            self._court_active_minister_count = len(self.ministers)
+
+    def _court_appoint_scholar(self, post):
+        """用朝廷递补链的索引登记经科举 helper 新增的人选。"""
+        if not self._appoint_scholar_to_court(post):
+            return False
+        self._court_lookup_ensure_current()
+        self._court_lookup_set_post(post, self.court_posts.get(post))
+        return True
+
+    def _court_lookup_set_post(self, post, holder_id):
+        """同步一个席位在临时身份索引中的占用情况。"""
+        seat_ids = getattr(self, "_court_active_seat_ids", None)
+        identity_posts = getattr(self, "_court_active_identity_posts", None)
+        lookup = getattr(self, "_court_active_minister_lookup", None)
+        if seat_ids is None or identity_posts is None or lookup is None:
+            return
+        old_ids = seat_ids.pop(post, ())
+        for identity in old_ids:
+            posts = identity_posts.get(identity)
+            if posts is not None:
+                posts.discard(post)
+                if not posts:
+                    identity_posts.pop(identity, None)
+        holder = lookup.get(holder_id) if holder_id is not None else None
+        if holder is None:
+            return
+        identities = set(getattr(holder, "person_ids", None) or ())
+        holder_id = getattr(holder, "id", None)
+        if holder_id is not None:
+            identities.add(holder_id)
+        seat_ids[post] = identities
+        for identity in identities:
+            identity_posts.setdefault(identity, set()).add(post)
+
     def get_minister_by_id(self, mid):
         if mid is None:
             return None
+        self._court_lookup_ensure_current()
+        active_lookup = getattr(self, "_court_active_minister_lookup", None)
+        if active_lookup is not None:
+            return active_lookup.get(mid)
         for m in self.ministers:
             if m.id == mid:
                 return m
@@ -337,6 +477,14 @@ class CourtMixin:
             return 15
         if post == POST_YUSHI_RIGHT or post in FUDUYUSHI_POSTS:
             return 13
+        if post == POST_TONGZHENG_RIGHT:
+            return 11
+        if post in (POST_TONGZHENG_LEFT_COUNCILLOR,
+                    POST_TONGZHENG_RIGHT_COUNCILLOR, POST_HONGLU_SHAOQING):
+            return 8
+        if post in (POST_DALISHAOQING, POST_TAICHANG_SHAOQING,
+                    POST_GUANGLU_SHAOQING, POST_TAIPU_SHAOQING):
+            return 10
         if post == POST_HANLIN:
             return 10
         # 寺监清要与东宫辅弼：詹事/少詹/庶子/祭酒略次于翰林，资历门槛稍低
@@ -359,8 +507,12 @@ class CourtMixin:
             return 4
         # 储相清要之地、东宫辅弼与祭酒、寺卿不宜庸流
         if post in (POST_HANLIN, POST_ZHANSHI, POST_SHAOZHANSHI, POST_ZUOSHUZI,
-                    POST_JIJIU, POST_TAICHANG):
+                    POST_JIJIU, POST_TAICHANG, POST_DALISHAOQING,
+                    POST_TAICHANG_SHAOQING):
             return 4
+        if post in (POST_TONGZHENG_RIGHT, POST_GUANGLU_SHAOQING,
+                    POST_TAIPU_SHAOQING):
+            return 3
         # 钦天监正以术业为先、都给事中以敢言为先，材具门槛略宽
         if post in (POST_QINTIAN, POST_DOUJISHIZHONG):
             return 3
@@ -420,6 +572,14 @@ class CourtMixin:
         m.exam_origin = getattr(o, "exam_origin", "")
         m.exam_year = getattr(o, "exam_year", None)
         m.origin = getattr(o, "origin", "")
+        # 终身性情与已有字号随人转移；旧数据无可用字段时保留构造默认。
+        personality = getattr(o, "personality", None)
+        if isinstance(personality, list):
+            m.personality = list(personality)
+        for field in ("zi", "nickname", "hao"):
+            value = getattr(o, field, None)
+            if isinstance(value, str):
+                setattr(m, field, value)
         # 党籍随人转移（朋党跨朝堂/地方不因转任而脱党）
         m.party_id = getattr(o, "party_id", None)
         o.promoted_to_court_id = m.id
@@ -439,6 +599,8 @@ class CourtMixin:
         candidates = []
         for o in self.local_officials:
             if not o.is_alive or o.retired:
+                continue
+            if self._court_person_has_other_seat(o):
                 continue
             awaiting = getattr(o, "awaiting_court", False)
             if not awaiting and self._find_local_key(o) is None:
@@ -476,7 +638,9 @@ class CourtMixin:
         m = self._local_to_minister(best, post)
         self._apply_post_ability_floor(m, post)
         self.ministers.append(m)
+        self._court_lookup_register_minister(m)
         self.court_posts[post] = m.id
+        self._court_lookup_set_post(post, m.id)
         self._open_post_term(m, post)
         self._append_court_event(
             f"以{local_official_title(best)}{best.name}治绩为天下最，"
@@ -534,9 +698,16 @@ class CourtMixin:
         elif post in SIX_MINISTRIES or post == POST_YUSHI_LEFT or post == POST_YUSHI_RIGHT:
             track = random.choice(("bu", "local", "bu", "kedao"))
             mid_bases = ("侍郎", "布政使", "巡抚", "知府")
-        elif post in (POST_TAICHANG, POST_GUANGLU, POST_HONGLU, POST_JIJIU):
+        elif post in (POST_TAICHANG, POST_GUANGLU, POST_HONGLU, POST_JIJIU,
+                      POST_DALISHAOQING, POST_TAICHANG_SHAOQING,
+                      POST_GUANGLU_SHAOQING, POST_HONGLU_SHAOQING,
+                      POST_TAIPU_SHAOQING):
             track = random.choice(("hanlin", "bu", "hanlin"))
             mid_bases = ("侍读学士", "郎中", "按察司副使", "知府")
+        elif post in (POST_TONGZHENG_RIGHT, POST_TONGZHENG_LEFT_COUNCILLOR,
+                      POST_TONGZHENG_RIGHT_COUNCILLOR):
+            track = random.choice(("kedao", "bu", "kedao"))
+            mid_bases = ("给事中", "监察御史", "郎中", "知府")
         elif post in (POST_QINTIAN, POST_SHANGBAO, POST_DOUJISHIZHONG):
             track = random.choice(("kedao", "bu", "hanlin"))
             mid_bases = ("给事中", "监察御史", "主事", "评事")
@@ -554,12 +725,14 @@ class CourtMixin:
             m.death_age = min_death + math.floor(random.random() * 8)
         self.next_official_id += 1
         self.ministers.append(m)
+        self._court_lookup_register_minister(m)
         self.court_posts[post] = m.id
+        self._court_lookup_set_post(post, m.id)
         self._open_post_term(m, post, start_year=post_since)
         return m
 
     def init_court(self):
-        """开国组建朝廷：35 职各授一人；尚书已有资历，首辅偏年长。"""
+        """开国组建朝廷：目录所列各职各授一人；尚书已有资历，首辅偏年长。"""
         self.court_last_emperor_id = self.emperor_id
         if not getattr(self, "post_history", None):
             self.post_history = empty_post_history()
@@ -616,6 +789,7 @@ class CourtMixin:
     def _remove_from_post(self, m, post, exit_reason, event_text=None):
         """统一卸任：闭合任期、清空席位、按去向处理生死/致仕，可选纪事。"""
         self.court_posts[post] = None
+        self._court_lookup_set_post(post, None)
         self._close_post_term(m, post, exit_reason)
         # 丁忧三年、病免/终养五年服阕病愈后可起复；罪废者终身不复
         m.recall_ready_year = {
@@ -623,6 +797,9 @@ class CourtMixin:
             "病免": self.year + 5,
             "终养": self.year + 5,
         }.get(exit_reason, 0)
+        # 罪废/罪死均先记获罪，确保死亡分支的赠官判定也能排除罪臣。
+        if exit_reason in ("罢", "削职", "谪贬", "伏诛", "赐死"):
+            m.disgraced = True
         if exit_reason in EXIT_DEATH_LIKE:
             m.is_alive = False
             m.death_year = self.year
@@ -632,9 +809,6 @@ class CourtMixin:
                 self._grant_minister_shihao(m)
         else:
             m.retired = True
-            # 罢黜/削职/谪贬：获罪去职，身后多不获谥
-            if exit_reason in ("罢", "削职", "谪贬", "伏诛", "赐死"):
-                m.disgraced = True
             # 致仕/病免/终养：归田林下，或自取别号（放情山水之风）
             if exit_reason in ("致仕", "病免", "终养") and not getattr(m, "hao", "") \
                     and random.random() < 0.4:
@@ -897,23 +1071,19 @@ class CourtMixin:
         used = self.used_minister_shihao
         candidates = [s for s in pool if s not in used]
         if not candidates:
-            all_pool = (
-                MINISTER_SHIHAO_TOP
-                + MINISTER_SHIHAO_COMMON
-                + MINISTER_SHIHAO_MODEST
-            )
-            seen = set()
-            uniq = []
-            for s in all_pool:
-                if s not in seen:
-                    seen.add(s)
-                    uniq.append(s)
-            candidates = [s for s in uniq if s not in used]
-        if not candidates:
-            # 一朝谥号用尽：允许重用非常谥/常谥（极品仍尽量不重）
-            candidates = list(dict.fromkeys(
-                MINISTER_SHIHAO_COMMON + MINISTER_SHIHAO_MODEST
-            ))
+            # 去重只在本人的合资格范围内回退，不因池尽放宽才具/清望。
+            regular_pool = MINISTER_SHIHAO_MODEST
+            if m.ability >= 5 and integrity > 3:
+                regular_pool = MINISTER_SHIHAO_COMMON + regular_pool
+            allowed_pool = regular_pool
+            if m.ability >= 8 and integrity >= 7:
+                allowed_pool = MINISTER_SHIHAO_TOP + regular_pool
+            candidates = list(dict.fromkeys(s for s in allowed_pool if s not in used))
+            if not candidates:
+                # 合资格谥号皆用：先复用常/次谥，极品仍尽量不重。
+                candidates = list(dict.fromkeys(regular_pool or allowed_pool))
+            if not candidates:
+                return
         m.shihao = random.choice(candidates)
         used.add(m.shihao)
 
@@ -1042,6 +1212,13 @@ class CourtMixin:
             m.zengguan = random.choice(["少傅", "少保"])
 
     def _court_fill_vacancies(self):
+        self._court_lookup_begin()
+        try:
+            return self._court_fill_vacancies_impl()
+        finally:
+            self._court_lookup_end()
+
+    def _court_fill_vacancies_impl(self):
         """递补链：次辅升首辅 → 群辅升次辅 → 尚书入阁 → 卿贰升尚书 →
         卿贰升九卿 → 择优递补。
 
@@ -1128,14 +1305,14 @@ class CourtMixin:
                     # 馆选庶吉士之流），次地方擢用，末新拜（部寺迁转）
                     if (
                         post in (POST_HANLIN, POST_ZHANSHI)
-                        and self._appoint_scholar_to_court(post)
+                        and self._court_appoint_scholar(post)
                     ):
                         moved = True
                         continue
                     if self._promote_local_to_court(post):
                         moved = True
                         continue
-                    if self._appoint_scholar_to_court(post):
+                    if self._court_appoint_scholar(post):
                         moved = True
                         continue
                     self.recruit_minister(post, min_age=38, max_age=52)
@@ -1144,14 +1321,14 @@ class CourtMixin:
             if not moved:
                 break
 
-        # 极端情形（内阁连年凋零）：仍空的阁职直接招资深者，保证 35 职常满
+        # 极端情形（内阁连年凋零）：仍空的阁职直接招资深者，保证内阁常满
         for post in [POST_SHOUFU, POST_CIFU] + QUNFU_POSTS:
             if self.court_posts.get(post) is None:
                 m = self.recruit_minister(post, min_age=48, max_age=60)
                 if post == POST_SHOUFU:
                     self._grant_nickname_if_worthy(m, is_shoufu=True)
                     self._append_court_event(f"擢{m.name}入阁为首辅，以补台阁之虚。")
-        # 兜底：遍历全部朝职，仍空者直接简用，保证 35 职常满（防同年多缺、阈值过严等极端）
+        # 兜底：遍历全部朝职，仍空者直接简用（防同年多缺、阈值过严等极端）
         for post in ALL_POSTS:
             if self.court_posts.get(post) is None:
                 if post == POST_SHOUFU:
@@ -1174,6 +1351,9 @@ class CourtMixin:
         for post in posts:
             m = self.get_post_holder(post)
             if m is None:
+                continue
+            # 身份账可能把同一人重复挂在旧档的多个实席；不从另一现职再擢。
+            if self._court_person_has_other_seat(m, excluding_post=post):
                 continue
             if (
                 for_post is not None
@@ -1201,6 +1381,7 @@ class CourtMixin:
         candidates = [
             m for m in self.ministers
             if m.is_alive and m.retired
+            and not self._court_person_has_other_seat(m)
             and getattr(m, "recall_ready_year", 0)
             and self.year >= m.recall_ready_year
             and not getattr(m, "disgraced", False)
@@ -1219,6 +1400,7 @@ class CourtMixin:
         m.post = post
         m.post_since_year = self.year
         self.court_posts[post] = m.id
+        self._court_lookup_set_post(post, m.id)
         self._open_post_term(m, post)
         self._append_court_event(
             f"起复前{prev_post_display}{m.name}，仍掌本部事。"
@@ -1226,9 +1408,15 @@ class CourtMixin:
         return True
 
     def _move_minister(self, m, from_post, to_post):
+        if (self.court_posts.get(from_post) != m.id
+                or self.court_posts.get(to_post) is not None
+                or self._court_person_has_other_seat(m, excluding_post=from_post)):
+            return False
         self._close_post_term(m, from_post, "升迁")
         self.court_posts[from_post] = None
+        self._court_lookup_set_post(from_post, None)
         self.court_posts[to_post] = m.id
+        self._court_lookup_set_post(to_post, m.id)
         m.post = to_post
         m.post_since_year = self.year
         # 入阁者例加殿阁学士衔（已有着不改）；本官记其入阁前所任尚书
@@ -1240,6 +1428,34 @@ class CourtMixin:
         # 升入更高职时抬升能力门槛（不降）
         self._apply_post_ability_floor(m, to_post)
         self._open_post_term(m, to_post)
+        return True
+
+    def _court_person_has_other_seat(self, person, excluding_post=None):
+        """同一身份只能占一个朝堂实席；兼查跨对象转任留下的 person_ids。"""
+        person_ids = set(getattr(person, "person_ids", None) or ())
+        person_id = getattr(person, "id", None)
+        if person_id is not None:
+            person_ids.add(person_id)
+        self._court_lookup_ensure_current()
+        active_identity_posts = getattr(self, "_court_active_identity_posts", None)
+        if active_identity_posts is not None:
+            return any(
+                any(post != excluding_post for post in active_identity_posts.get(identity, ()))
+                for identity in person_ids
+            )
+        for post, holder_id in (getattr(self, "court_posts", None) or {}).items():
+            if post == excluding_post or holder_id is None:
+                continue
+            holder = self.get_minister_by_id(holder_id)
+            if holder is None:
+                continue
+            holder_ids = set(getattr(holder, "person_ids", None) or ())
+            holder_id = getattr(holder, "id", None)
+            if holder_id is not None:
+                holder_ids.add(holder_id)
+            if person_ids & holder_ids:
+                return True
+        return False
 
     def _new_post_record(self, m):
         return {

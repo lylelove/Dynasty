@@ -23,29 +23,29 @@ python main.py
 
 | 路径 | 职责与核心类/混入 |
 |------|------------------|
-| [main.py](file:///D:/github/Dynasty/main.py) | 启动入口 |
-| [dynasty/app.py](file:///D:/github/Dynasty/dynasty/app.py) | 主窗口 UI 框架与界面刷新控制类 [DynastyApp](file:///D:/github/Dynasty/dynasty/app.py) |
-| [dynasty/models.py](file:///D:/github/Dynasty/dynasty/models.py) | 人物数据模型 [Person](file:///D:/github/Dynasty/dynasty/models.py)（管理寿命、爵位、状态与繁衍） |
-| [dynasty/state.py](file:///D:/github/Dynasty/dynasty/state.py) | 局内全局状态管理器 [GameStateMixin](file:///D:/github/Dynasty/dynasty/state.py) |
-| [dynasty/resources.py](file:///D:/github/Dynasty/dynasty/resources.py) | 汉字姓名、庙号、谥号、爵位等词库 [ResourcesMixin](file:///D:/github/Dynasty/dynasty/resources.py) |
-| [dynasty/styles.py](file:///D:/github/Dynasty/dynasty/styles.py) | QSS 古风墨底金边主题样式类 [StylesMixin](file:///D:/github/Dynasty/dynasty/styles.py) |
-| [dynasty/fortune_chart.py](file:///D:/github/Dynasty/dynasty/fortune_chart.py) | 国运曲线图绘制组件与弹窗 [FortuneChartDialog](file:///D:/github/Dynasty/dynasty/fortune_chart.py) |
-| [dynasty/lineage_chart.py](file:///D:/github/Dynasty/dynasty/lineage_chart.py) | 人物详情中的男系世系关系拓扑图 [LineageChartPanel](file:///D:/github/Dynasty/dynasty/lineage_chart.py) |
-| [dynasty/mixins/naming.py](file:///D:/github/Dynasty/dynasty/mixins/naming.py) | 姓名随机生成、年号改元、去重追踪逻辑 [NamingMixin](file:///D:/github/Dynasty/dynasty/mixins/naming.py) |
-| [dynasty/mixins/titles.py](file:///D:/github/Dynasty/dynasty/mixins/titles.py) | 宗室爵位分封、降等袭爵与绝嗣管理 [TitlesMixin](file:///D:/github/Dynasty/dynasty/mixins/titles.py) |
-| [dynasty/mixins/family.py](file:///D:/github/Dynasty/dynasty/mixins/family.py) | 宗室繁衍、生老病死、孤儿过继机制 [FamilyMixin](file:///D:/github/Dynasty/dynasty/mixins/family.py) |
-| [dynasty/mixins/succession.py](file:///D:/github/Dynasty/dynasty/mixins/succession.py) | 皇位嫡长子继承、代位继承、兄终弟及、旁支过继算法 [SuccessionMixin](file:///D:/github/Dynasty/dynasty/mixins/succession.py) |
-| [dynasty/mixins/events.py](file:///D:/github/Dynasty/dynasty/mixins/events.py) | 历史大事件生成与动态反馈逻辑 [EventsMixin](file:///D:/github/Dynasty/dynasty/mixins/events.py) |
-| [dynasty/mixins/emperor.py](file:///D:/github/Dynasty/dynasty/mixins/emperor.py) | 皇帝在位生命周期、余寿计算、庙谥评定与尊号生成 [EmperorMixin](file:///D:/github/Dynasty/dynasty/mixins/emperor.py) |
-| [dynasty/mixins/dynasty_logic.py](file:///D:/github/Dynasty/dynasty/mixins/dynasty_logic.py) | 王朝建立、大势计算、国运起伏与崩盘判定 [DynastyLogicMixin](file:///D:/github/Dynasty/dynasty/mixins/dynasty_logic.py) |
-| [dynasty/mixins/exam.py](file:///D:/github/Dynasty/dynasty/mixins/exam.py) | 三年一科开科取士、恩科与科场案、进士候铨释褐 [ExamMixin](file:///D:/github/Dynasty/dynasty/mixins/exam.py) |
-| [dynasty/mixins/party.py](file:///D:/github/Dynasty/dynasty/mixins/party.py) | 朋党党争：立党招纳、交章倾轧、党狱清算、同年京察阉党 [PartyMixin](file:///D:/github/Dynasty/dynasty/mixins/party.py) |
-| [dynasty/mixins/dimensions.py](file:///D:/github/Dynasty/dynasty/mixins/dimensions.py) | 国势四维（民力/吏治/军备/财赋）漂移与事件条件化 [DimensionsMixin](file:///D:/github/Dynasty/dynasty/mixins/dimensions.py) |
-| [dynasty/mixins/finance.py](file:///D:/github/Dynasty/dynasty/mixins/finance.py) | 国库度支：岁入岁出、宗禄军饷、亏空连锁与矿监税使 [FinanceMixin](file:///D:/github/Dynasty/dynasty/mixins/finance.py) |
-| [dynasty/mixins/rebellion.py](file:///D:/github/Dynasty/dynasty/mixins/rebellion.py) | 流寇义军：蜂起、坐大、会剿、受抚与破京终局 [RebellionMixin](file:///D:/github/Dynasty/dynasty/mixins/rebellion.py) |
-| [dynasty/mixins/foreign.py](file:///D:/github/Dynasty/dynasty/mixins/foreign.py) | 外患：草原一统、入寇攻防、倭警与朝贡 [ForeignMixin](file:///D:/github/Dynasty/dynasty/mixins/foreign.py) |
-| [dynasty/mixins/harem.py](file:///D:/github/Dynasty/dynasty/mixins/harem.py) | 后妃外戚：册后纳妃、太后摄政、外戚之祸与新君清算 [HaremMixin](file:///D:/github/Dynasty/dynasty/mixins/harem.py) |
-| [dynasty/mixins/persistence.py](file:///D:/github/Dynasty/dynasty/mixins/persistence.py) | 存档读档（JSON 快照、引用保序）与倍速入口 [PersistenceMixin](file:///D:/github/Dynasty/dynasty/mixins/persistence.py) |
+| [main.py](main.py) | 启动入口 |
+| [dynasty/app.py](dynasty/app.py) | 主窗口 UI 框架与界面刷新控制类 [DynastyApp](dynasty/app.py) |
+| [dynasty/models.py](dynasty/models.py) | 人物数据模型 [Person](dynasty/models.py)（管理寿命、爵位、状态与繁衍） |
+| [dynasty/state.py](dynasty/state.py) | 局内全局状态管理器 [GameStateMixin](dynasty/state.py) |
+| [dynasty/resources.py](dynasty/resources.py) | 汉字姓名、庙号、谥号、爵位等词库 [ResourcesMixin](dynasty/resources.py) |
+| [dynasty/styles.py](dynasty/styles.py) | QSS 古风墨底金边主题样式类 [StylesMixin](dynasty/styles.py) |
+| [dynasty/fortune_chart.py](dynasty/fortune_chart.py) | 国运曲线图绘制组件与弹窗 [FortuneChartDialog](dynasty/fortune_chart.py) |
+| [dynasty/lineage_chart.py](dynasty/lineage_chart.py) | 人物详情中的男系世系关系拓扑图 [LineageChartPanel](dynasty/lineage_chart.py) |
+| [dynasty/mixins/naming.py](dynasty/mixins/naming.py) | 姓名随机生成、年号改元、去重追踪逻辑 [NamingMixin](dynasty/mixins/naming.py) |
+| [dynasty/mixins/titles.py](dynasty/mixins/titles.py) | 宗室爵位分封、降等袭爵与绝嗣管理 [TitlesMixin](dynasty/mixins/titles.py) |
+| [dynasty/mixins/family.py](dynasty/mixins/family.py) | 宗室繁衍、生老病死、孤儿过继机制 [FamilyMixin](dynasty/mixins/family.py) |
+| [dynasty/mixins/succession.py](dynasty/mixins/succession.py) | 皇位嫡长子继承、代位继承、兄终弟及、旁支过继算法 [SuccessionMixin](dynasty/mixins/succession.py) |
+| [dynasty/mixins/events.py](dynasty/mixins/events.py) | 历史大事件生成与动态反馈逻辑 [EventsMixin](dynasty/mixins/events.py) |
+| [dynasty/mixins/emperor.py](dynasty/mixins/emperor.py) | 皇帝在位生命周期、余寿计算、庙谥评定与尊号生成 [EmperorMixin](dynasty/mixins/emperor.py) |
+| [dynasty/mixins/dynasty_logic.py](dynasty/mixins/dynasty_logic.py) | 王朝建立、大势计算、国运起伏与崩盘判定 [DynastyLogicMixin](dynasty/mixins/dynasty_logic.py) |
+| [dynasty/mixins/exam.py](dynasty/mixins/exam.py) | 三年一科开科取士、恩科与科场案、进士候铨释褐 [ExamMixin](dynasty/mixins/exam.py) |
+| [dynasty/mixins/party.py](dynasty/mixins/party.py) | 朋党党争：立党招纳、交章倾轧、党狱清算、同年京察阉党 [PartyMixin](dynasty/mixins/party.py) |
+| [dynasty/mixins/dimensions.py](dynasty/mixins/dimensions.py) | 国势四维（民力/吏治/军备/财赋）漂移与事件条件化 [DimensionsMixin](dynasty/mixins/dimensions.py) |
+| [dynasty/mixins/finance.py](dynasty/mixins/finance.py) | 国库度支：岁入岁出、宗禄军饷、亏空连锁与矿监税使 [FinanceMixin](dynasty/mixins/finance.py) |
+| [dynasty/mixins/rebellion.py](dynasty/mixins/rebellion.py) | 流寇义军：蜂起、坐大、会剿、受抚与破京终局 [RebellionMixin](dynasty/mixins/rebellion.py) |
+| [dynasty/mixins/foreign.py](dynasty/mixins/foreign.py) | 外患：草原一统、入寇攻防、倭警与朝贡 [ForeignMixin](dynasty/mixins/foreign.py) |
+| [dynasty/mixins/harem.py](dynasty/mixins/harem.py) | 后妃外戚：册后纳妃、太后摄政、外戚之祸与新君清算 [HaremMixin](dynasty/mixins/harem.py) |
+| [dynasty/mixins/persistence.py](dynasty/mixins/persistence.py) | 存档读档（JSON 快照、引用保序）与倍速入口 [PersistenceMixin](dynasty/mixins/persistence.py) |
 
 **详细说明文档请参阅：** [docs/modules/README.md](docs/modules/README.md)
 
@@ -180,7 +180,7 @@ python main.py
 
 - **玩家决策层**：题本批红式抉择（京察党案发落、义军剿抚、宗禄裁减、开海禁海），
   低勤政时批红旁落司礼监。
-- **系统深化**：藩王之乱（靖难/削藩）、公主和亲（联外患）、权臣篡位（禅让改朝）、
+- **系统深化**：藩王之乱（靖难/削藩）、权臣篡位（禅让改朝）、
   文教系统（修书/文字狱/书院讲学与立党联动）、四维历史曲线入国运图。
 - **体验**：自动存档滚存、史馆全局检索（人名/官职/纪事跨表查询）。
 

@@ -39,8 +39,8 @@ MINE_TAX_YEARLY_GAIN = 60.0
 class FinanceMixin:
     """国库度支年度演化：岁入岁出、亏空连锁、赈济与矿监税使。"""
 
-    def gamemin_finance(self):
-        """年度财赋结算（在诸官制系统之后调用，官席宗口皆为本年之数）。"""
+    def gamemin_finance(self, defer_war=False):
+        """年度度支；年度编排可将依赖军费的亏空/欠饷判定延至战事之后。"""
         if not self.ongame and self.dynasty_die:
             return
         income = self._fiscal_income()
@@ -54,13 +54,50 @@ class FinanceMixin:
         # 宗禄占岁入之比（宗室生育闸门与裁禄之议取用，见 family.py）
         self._clan_stipend_ratio = round(self._clan_stipend_total / max(1.0, income), 3)
 
-        self._finance_deficit_chain()
-        self._finance_mutiny_check()
+        self._fiscal_year_open = defer_war
+        self._fiscal_raw_income = income
+        self._fiscal_raw_expense = expense
+        self._fiscal_war_factor = 0.96 if "恭俭" in self.emperor_traits() else 1.0
+        self._fiscal_verdict_treasury = self.treasury
+        if not defer_war:
+            self._finance_deficit_chain()
+            self._finance_mutiny_check()
+        # 保留赈济/矿税的原阶段及战事可见的税后库银；不因军费错期重排它们。
         self._finance_relief()
         self._finance_mine_tax()
+        self.sync_caifu_from_treasury()
 
-        # 财赋一维由国库折算：存银八百万则满，枯竭则近于零
+    def sync_caifu_from_treasury(self):
+        """只刷新国库的财赋投影，不重复度支或军费关账；沿用四维夹限。"""
         self.set_dim(DIM_CAIFU, 20.0 + self.treasury / 8.0)
+
+    def finish_fiscal_year(self):
+        """将本年乱萌产生的军费入账，并完成依赖最终岁出的财政判定。
+
+        正常岁入/常例岁出先结，使其税后库银仍供本年战事读取；军费在
+        战事结束后补入同一年度唯一账目。终局调用也可安全提前收尾。
+        """
+        opened = getattr(self, "_fiscal_year_open", False)
+        pending = float(getattr(self, "_war_cost_this_year", 0.0))
+        if not opened and not pending:
+            return
+        # 旧档待记费无原始归期：仅结清余额，不补跑全年、不改写历史。
+        factor = self._fiscal_war_factor if opened else (0.96 if "恭俭" in self.emperor_traits() else 1.0)
+        war_cost = pending * factor
+        self._war_cost_this_year = 0.0
+        self._fiscal_year_open = False
+        if war_cost:
+            self.treasury = max(0.0, self.treasury - war_cost)
+            if opened:
+                self.last_fiscal_expense = round(self._fiscal_raw_expense + war_cost, 1)
+                self.last_fiscal_net = round(
+                    self._fiscal_raw_income - self._fiscal_raw_expense - war_cost, 1,
+                )
+        if opened:
+            # 原判定在赈济/矿税之前；只追加军费，不把其它表外现金流改入此口径。
+            treasury = max(0.0, self._fiscal_verdict_treasury - war_cost)
+            self._finance_deficit_chain(treasury)
+            self._finance_mutiny_check(treasury)
 
     # —— 岁入岁出 ——
 
@@ -106,7 +143,7 @@ class FinanceMixin:
         for w in self.military_officials:
             if w.is_alive and getattr(w, "jue_rank", 0):
                 expense += JUE_STIPEND_BY_RANK.get(w.jue_rank, 0.5)
-        # 边警剿饷：本年外衅流寇之耗（foreign/rebellion 直接累入）
+        # 可加载旧档的待记军费照旧消费一次，不猜测其原始归期。
         expense += getattr(self, "_war_cost_this_year", 0.0)
         self._war_cost_this_year = 0.0
         # 帝性恭俭：服御省约，岁省浮费（性习轻挂钩）
@@ -116,10 +153,11 @@ class FinanceMixin:
 
     # —— 亏空连锁 ——
 
-    def _finance_deficit_chain(self):
+    def _finance_deficit_chain(self, treasury=None):
         """亏空连锁：连续亏空则加派（伤民力），库竭则欠饷（伤军备）。"""
         net = self.last_fiscal_net
-        if net < 0 and self.treasury < DEFICIT_LOW_TREASURY:
+        treasury = self.treasury if treasury is None else treasury
+        if net < 0 and treasury < DEFICIT_LOW_TREASURY:
             self.deficit_years += 1
         else:
             self.deficit_years = 0
@@ -132,19 +170,20 @@ class FinanceMixin:
             fl.extra_tax_text(),
             notable=True,
         )
-        if self.treasury <= 1.0 and random.random() < 0.5:
+        if treasury <= 1.0 and random.random() < 0.5:
             self.bump_dim(DIM_JUNBEI, -3.0)
             self._append_finance_event(
             fl.empty_treasury_text(),
         )
 
-    def _finance_mutiny_check(self):
+    def _finance_mutiny_check(self, treasury=None):
         """欠饷兵变：库竭而军备亦弛，戍卒鼓噪索饷，边镇骚然。
 
         与欠饷连锁相表里——欠饷伤军备，军备既弛而库犹竭，则兵变作。
         """
+        treasury = self.treasury if treasury is None else treasury
         if (
-            self.treasury <= 1.0
+            treasury <= 1.0
             and self.get_dim(DIM_JUNBEI) <= MUTINY_JUNBEI_LEVEL
             and random.random() < MUTINY_CHANCE
         ):
@@ -207,7 +246,7 @@ class FinanceMixin:
         )
 
     def charge_war_cost(self, amount):
-        """边警剿饷等临时军费（foreign/rebellion 调用，并入当年岁出）。"""
+        """边警剿饷等临时军费（foreign/rebellion 调用，年度收尾时入账）。"""
         self._war_cost_this_year = getattr(self, "_war_cost_this_year", 0.0) + float(amount)
 
     # —— 纪事 ——

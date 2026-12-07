@@ -138,8 +138,8 @@ class PartyMixin:
         """每年：新君察党 → 立党 → 招纳 → 势力重算 → 倾轧/党狱/裁抑 → 解散。
 
         置于 gamemin_court 之前：党争去职腾出的缺，同年即由朝廷递补链填补。
-        官员名录逾万，全年仅做两次单遍扫描（党争前/后各一次）建成员桶，
-        其余各步皆用桶，不做重复全量扫描。
+        党争前/后各一次建成员桶；招纳另核当前身份、清算另核现任席位，
+        不以陈旧成员桶代替在任依据。
         """
         if not getattr(self, "parties", None) and self.year < PARTY_FIRST_YEAR:
             return
@@ -252,15 +252,34 @@ class PartyMixin:
         然次线性以免一家独吸；人杰不甘居人下，各择其主）。
 
         用上一年成员桶中的无党名单（桶余新科官员来岁再议），
-        循环内自验在任状态，桶稍陈亦无碍。
+        候选先按身份账解析到当前名册对象，再验在任资格；转任不失资格，
+        真正新官仍待来岁，同一身份一年只议一次。
         """
         parties = self.active_parties()
         if not parties:
             return
         # 次线性声势：党愈大引力愈强，但边际递减，小党犹可得人
         weights = [max(1.0, p.power) ** 0.5 for p in parties]
-        for o in list(getattr(self, "_party_unaffiliated", None) or []):
+        current = {o.id: o for o in (
+            list(getattr(self, "ministers", []))
+            + list(getattr(self, "local_officials", []))
+        )}
+        court_ids = set((self.court_posts or {}).values())
+        local_ids = set((self.local_posts or {}).values())
+        seen = set()
+        for cached in list(getattr(self, "_party_unaffiliated", None) or []):
+            o = current.get(cached.id)
+            if o is None:
+                o = self.resolve_official_anywhere(cached.id)
+            if o is None or current.get(o.id) is not o or o.id in seen:
+                continue
+            seen.add(o.id)
             if o.party_id is not None or not o.is_alive or o.retired:
+                continue
+            if hasattr(o, "province"):
+                if o.id not in local_ids and not getattr(o, "awaiting_court", False):
+                    continue
+            elif o.id not in court_ids:
                 continue
             age = self.year - o.birth_year
             chance = 0.03
@@ -503,6 +522,11 @@ class PartyMixin:
         攻防皆取势力之 0.6 次幂（次线性）：巨党倚势而攻者胜面大，
         然小党犹可背城借一，不至每战必北。
         """
+        # 内臣在党争之后年结并即时补缺；直接消费攻防前也须验原奥援，
+        # 不能让同年接任者承接旧关系，亦不让已清算党的陈旧引用继续攻人。
+        self._party_eunuch_patron_loss_check([attacker, rival])
+        if attacker.disbanded or rival.disbanded:
+            return
         holders = self._rival_court_holders(rival)
         if not holders:
             return
@@ -511,9 +535,9 @@ class PartyMixin:
         target_post, target = self._pick_target(holders)
         atk = attacker.power ** 0.6 + random.random() * 30
         dfn = rival.power ** 0.6 * 0.9 + target.ability * 3 + random.random() * 30
-        if getattr(attacker, "eunuch_allied", False):
+        if self._party_eunuch_patron_status(attacker) is True:
             atk += 12       # 阉党有内廷奥援，风闻易于上达
-        if getattr(rival, "eunuch_allied", False):
+        if self._party_eunuch_patron_status(rival) is True:
             dfn += 8        # 东厂逻卒为其耳目，先发制人
         if getattr(target, "quanchen", False):
             dfn += 10       # 权臣威福自固，急切动不得
@@ -600,7 +624,7 @@ class PartyMixin:
         total = sum(weights)
         r = random.random() * total
         acc = 0.0
-        for (w, post, m) in holders:
+        for (_, post, m), w in zip(holders, weights):
             acc += w
             if r <= acc:
                 return post, m
@@ -700,6 +724,54 @@ class PartyMixin:
 
     # —— 阉党（内臣与文官合流） ——
 
+    def _party_eunuch_patron_status(self, party):
+        """原奥援仍掌印=True，确已失援=False，旧档身份不明=None。
+
+        旧档只从附阉当年、同党的明确附阉纪事及人物 ID/姓名恢复原人，
+        不按现任或能力猜测。未能确证者保留历史附阉标记、暂停加成，
+        有现任时不据此清算；真虚位则无论原人是谁皆已失援。
+        """
+        if party.disbanded or not getattr(party, "eunuch_allied", False):
+            return None
+        patron_id = getattr(party, "eunuch_patron_id", None)
+        if patron_id is None:
+            candidates = set()
+            eunuchs = {e.id: e for e in getattr(self, "eunuchs", [])}
+            allied_year = getattr(party, "eunuch_allied_year", None)
+            for event in getattr(self, "party_events", []) if allied_year is not None else []:
+                if event.get("party_id") != party.id or event.get("year") != allied_year:
+                    continue
+                for actor in event.get("people", []):
+                    e = eunuchs.get(actor.get("id"))
+                    if e is None or actor.get("name") != e.name:
+                        continue
+                    if event.get("event", "").startswith((
+                        f"{party.name}附司礼监{e.name}为奥援，",
+                        f"{party.name}附司礼监{e.name}为外应，",
+                    )):
+                        candidates.add(e.id)
+            if len(candidates) == 1:
+                patron_id = party.eunuch_patron_id = candidates.pop()
+        zhangyin = (self.get_eunuch_post_holder(POST_ZHANGYIN)
+                    if hasattr(self, "get_eunuch_post_holder") else None)
+        if (zhangyin is None or not zhangyin.is_alive or zhangyin.retired
+                or zhangyin.disgraced):
+            return False
+        if patron_id is None:
+            return None
+        return zhangyin.id == patron_id
+
+    def _party_eunuch_patron_loss_check(self, parties=None):
+        """年检与攻防消费共用失援清算；未知旧关系不凭继任者定罪。"""
+        lost = False
+        for party in self.active_parties() if parties is None else parties:
+            if self._party_eunuch_patron_status(party) is False:
+                self._party_punitive_dissolve(party, fl.party_eunuch_ruin_text(party.name))
+                lost = True
+        if lost:
+            self.bump_dim("吏治", 1.0)
+        return lost
+
     def _party_eunuch_alliance_check(self):
         """阉党：权宦在位而主暗，或拥一党为奥援；权宦败则其党俱散。
 
@@ -715,16 +787,10 @@ class PartyMixin:
             and not getattr(zhangyin, "retired", False)
             and not getattr(zhangyin, "disgraced", False)
         )
-        # 奥援既失，附阉之党星散
-        allied = [p for p in self.active_parties() if getattr(p, "eunuch_allied", False)]
-        if allied and not zy_in_power:
-            for p in allied:
-                self._party_dissolve(
-                    p,
-                    fl.party_eunuch_ruin_text(p.name),
-                )
-            self.bump_dim("吏治", 1.0)
+        # 原奥援既失即清算，即使新掌印已经补位；本次不随即另结新盟。
+        if self._party_eunuch_patron_loss_check():
             return
+        allied = [p for p in self.active_parties() if getattr(p, "eunuch_allied", False)]
         if (
             zy_in_power
             and zhangyin.ability >= EUNUCH_PARTY_ZY_AB
@@ -745,6 +811,7 @@ class PartyMixin:
                 pick = min(candidates, key=lambda p: p.power)
             pick.eunuch_allied = True
             pick.eunuch_allied_year = self.year
+            pick.eunuch_patron_id = zhangyin.id
             self._append_party_event(
                 pick,
                 fl.party_eunuch_ally_text(pick.name, zhangyin.name),
@@ -767,7 +834,7 @@ class PartyMixin:
             if not getattr(p, "eunuch_allied", False):
                 continue
             if random.random() < 0.6:
-                self._party_dissolve(
+                self._party_punitive_dissolve(
                     p,
                     fl.party_new_emperor_eunuch_purge_text(p.name),
                 )
@@ -781,13 +848,13 @@ class PartyMixin:
                 continue
             if not getattr(leader, "is_alive", False) or getattr(leader, "retired", False):
                 # 权臣已去位/身故，而其党犹在：新君顺藤清算
-                self._party_dissolve(
+                self._party_punitive_dissolve(
                     p, fl.party_new_emperor_quan_purge_text(p.name, leader_alive=False),
                 )
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
                 return
             if random.random() < 0.4:
-                self._party_dissolve(
+                self._party_punitive_dissolve(
                     p, fl.party_new_emperor_quan_purge_text(p.name, leader_alive=True),
                 )
                 self.dynasty_hp = min(100.0, self.dynasty_hp + 0.5)
@@ -804,6 +871,21 @@ class PartyMixin:
             )
 
     # —— 解散 ——
+
+    def _party_punitive_dissolve(self, party, event_text):
+        """清算先逐现任，再散党；历史对象与陈旧成员桶不作在任依据。"""
+        ministers = {m.id: m for m in getattr(self, "ministers", [])}
+        officials = {o.id: o for o in getattr(self, "local_officials", [])}
+        for post, mid in list((self.court_posts or {}).items()):
+            m = ministers.get(mid)
+            if m is not None and m.party_id == party.id and m.is_alive and not m.retired:
+                # 沿用党争劾罢合同，不起复原官，亦不另造永久禁叙政策。
+                self._remove_from_post(m, post, "劾罢")
+        for key, oid in list((self.local_posts or {}).items()):
+            o = officials.get(oid)
+            if o is not None and o.party_id == party.id and o.is_alive and not o.retired:
+                self._remove_local_official(o, key, "劾罢")
+        self._party_dissolve(party, event_text)
 
     def _party_disband_check(self):
         """解散成员不足之党（用党争后重算的成员桶，不另做全量扫描）。"""
@@ -860,7 +942,11 @@ class PartyMixin:
         if notable:
             self.event_happened.append({
                 "time": time_str,
+                "year": self.year,
                 "emperor": self.emperor_zunhao or self.emperor or "",
                 "emperor_id": self.emperor_id,
                 "event": text,
+                # 天下纪事是党争纪事的副本；身份账不可在搬运时丢失。
+                # 复制而非共享列表，避免任一页的旧档兼容处理反写另一份。
+                "people": [dict(p) for p in people],
             })

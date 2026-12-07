@@ -1,7 +1,7 @@
 # 模块说明总览
 
 本文档说明如何将原先单体 `main.py`（约 2600 行）按功能拆分为 `dynasty` 包。  
-**行为与 V0.18 逻辑保持一致**，仅做结构重组，便于阅读与维护。
+**历史背景：**初次模块拆分时行为与 V0.18 逻辑保持一致，仅做结构重组，便于阅读与维护；当前版本演进见[根 README 版本史](../../README.md#版本演进历史)。
 
 ## 目录结构
 
@@ -73,7 +73,7 @@ main.py
 
 ## 年度主循环（`gamemin`）
 
-每点一次「继续」（或自动运行一步）依次执行：
+每次自动运行年度步进时依次执行：
 
 | 顺序 | 调用 | 所在模块 | 作用 |
 |------|------|----------|--------|
@@ -132,6 +132,7 @@ main.py
 | [24-harem.md](./24-harem.md) | `mixins/harem.py` | 后妃外戚（册后/太后摄政/妃嫔位号宠衰/外戚之祸） |
 | [25-persistence.md](./25-persistence.md) | `mixins/persistence.py` | 存档读档（JSON 快照）与自动运行倍速 |
 | [26-career.md](./26-career.md) | `mixins/career.py` | 仕途履历与结衔（初等官职/考满升转/文散阶勋官全衔） |
+| [27-flavor.md](./27-flavor.md) | `dynasty/flavor.py` | 风味词库与史笔（纪时/槽位/文案变体） |
 | [28-nobility.md](./28-nobility.md) | `mixins/nobility.py` | 功臣封爵（公侯伯：开国大封/边功即封/岁考递晋/追封/削爵/世袭承袭） |
 | [29-map-chart.md](./29-map-chart.md) | `dynasty/map_chart.py` | 舆图（两京一十三省形势示意：流寇/灾异/虏警/倭警，悬停见近事） |
 

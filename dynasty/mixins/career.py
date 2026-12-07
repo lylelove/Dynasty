@@ -136,6 +136,13 @@ JUNIOR_NEXT = {
 # 带政区之职（履历与结衔冠省名，如「浙江知县」「山东按察司佥事」）
 PROV_BASES = frozenset({"知县", "推官", "知州", "按察司佥事", "按察司副使"})
 
+# 回溯中级任职也会落在地方官职上。新记录的 ``province`` 与 ``post``
+# 始终分栏；此集合只用于识别旧档中明确的「省名 + 裸职名」同构记录，
+# 不对任意带地名的复合官名作猜测性裁剪。
+PROVINCE_TERM_BASES = frozenset({
+    *PROV_BASES, "总督", "巡抚", "布政使", "按察使", "知府", "府尹",
+})
+
 # 老于候选的按途称谓（翰苑 / 郎署 / 科道 / 州县 / 教职）
 JUNIOR_TRACK_LABEL = {
     "翰苑": ("修撰", "编修", "检讨", "侍读", "侍讲", "侍读学士", "侍讲学士", "庶吉士"),
@@ -175,6 +182,28 @@ def junior_base(post):
 def junior_grade_of(post):
     """履历官职名 → 品级数值（未知返回 0）。"""
     return JUNIOR_GRADE.get(junior_base(post), 0)
+
+
+def canonical_junior_term(term):
+    """返回初等履历项的规范副本，兼容旧档重复存省名的记录。
+
+    旧版回溯曾把 ``province`` 同时写进 ``post``。只有当省份字段非空、
+    官职确实以同一省份开头、且去掉前缀后是已知地方官职时才拆开；
+    已经分离的记录以及合法复合官名保持原样。
+    """
+    normalized = dict(term)
+    province = normalized.get("province")
+    post = normalized.get("post")
+    if not isinstance(province, str) or not province \
+            or not isinstance(post, str) or not post.startswith(province):
+        return normalized
+    from dynasty.mixins.local_gov import REGIONS
+    if province not in REGIONS:
+        return normalized
+    bare_post = post[len(province):]
+    if bare_post in PROVINCE_TERM_BASES:
+        normalized["post"] = bare_post
+    return normalized
 
 
 def junior_display(base, ministry="", province=""):
@@ -342,7 +371,8 @@ class CareerMixin:
     def carry_junior_terms(self, scholar, official):
         """释褐擢用：初等官职履历随人转入朝臣/地方官（现任以「升迁」闭合；
         登科录侧的开账同步闭合，防转任后残留重复记录）。"""
-        terms = [dict(r) for r in getattr(scholar, "junior_terms", None) or []]
+        terms = [canonical_junior_term(r)
+                 for r in getattr(scholar, "junior_terms", None) or []]
         if getattr(scholar, "junior_post", ""):
             for rec in reversed(terms):
                 if rec.get("end_year") is None:
@@ -398,7 +428,23 @@ class CareerMixin:
             })
             cur_year += dur
             base = random.choice(nxts)
-        if mid_bases and cur_year < upto_year - 1:
+        if cur_year == upto_year - 1:
+            if terms:
+                # 半开区间余一年，沿用末任到现职开账，不另掷一次中级官职。
+                terms[-1]["end_year"] = upto_year
+            else:
+                # 初仕至现职本来仅一年：仍须有一任，不能留下整段空白。
+                prov = self._junior_province() if base in PROV_BASES else ""
+                terms.append({
+                    "post": junior_display(base, province=prov) if base in _MINISTRY_SUFFIXES
+                    else JUNIOR_FULL.get(base, base),
+                    "province": prov,
+                    "start_year": cur_year,
+                    "end_year": upto_year,
+                    "exit": "升迁",
+                    "ability": obj.ability,
+                })
+        elif mid_bases and cur_year < upto_year - 1:
             mid = random.choice(mid_bases)
             prov = ""
             post = mid
@@ -410,7 +456,8 @@ class CareerMixin:
                 post = random.choice(_SIX_MINISTRIES_CN) + "郎中"
             elif mid in PROV_BASES or mid in ("布政使", "按察使", "巡抚", "知府"):
                 prov = self._junior_province()
-                post = f"{prov}{mid}"
+                # 政区独立存入 province；详情消费端只负责冠一次省名。
+                post = mid
             terms.append({
                 "post": post,
                 "province": prov,
@@ -441,14 +488,7 @@ class CareerMixin:
 
     def _post_grade_num(self, person):
         """职事官品级数值：朝臣 / 地方官 / 在仕进士三套表。"""
-        from dynasty.mixins.court import (
-            POST_SHOUFU, POST_CIFU, QUNFU_POSTS, SIX_MINISTRIES, SIX_DEPUTIES,
-            POST_YUSHI_LEFT, POST_YUSHI_RIGHT, FUDUYUSHI_POSTS,
-            POST_TONGZHENGSHI, POST_DALISIQING, POST_TAICHANG, POST_GUANGLU,
-            POST_HONGLU, POST_HANLIN, POST_ZHANSHI, POST_TAIPU, POST_JIJIU,
-            POST_QINTIAN, POST_SHANGBAO, POST_SHAOZHANSHI, POST_ZUOSHUZI,
-            POST_DOUJISHIZHONG,
-        )
+        from dynasty.mixins.court import POST_PINJI
         from dynasty.mixins.local_gov import (
             POST_ZONGDU, POST_XUNFU, POST_BUZHENGSHI,
             POST_ANCHASHI, POST_FUYIN, POST_ZHIFU,
@@ -458,19 +498,6 @@ class CareerMixin:
             POST_DUZHIHUISHI, POST_JINYIWEI, POST_ZHENFUSHI,
             POST_TIDU_JINGYING, POST_SHOUBEI,
         )
-        court_grade = {
-            POST_SHOUFU: 10, POST_CIFU: 10,
-            **{p: 10 for p in QUNFU_POSTS},
-            **{p: 16 for p in SIX_MINISTRIES},
-            **{p: 14 for p in SIX_DEPUTIES},
-            POST_YUSHI_LEFT: 16, POST_YUSHI_RIGHT: 16,
-            **{p: 14 for p in FUDUYUSHI_POSTS},
-            POST_TONGZHENGSHI: 14, POST_DALISIQING: 14,
-            POST_TAICHANG: 14, POST_GUANGLU: 13, POST_HONGLU: 12,
-            POST_HANLIN: 10, POST_ZHANSHI: 14, POST_SHAOZHANSHI: 12,
-            POST_ZUOSHUZI: 10, POST_JIJIU: 12, POST_QINTIAN: 10,
-            POST_SHANGBAO: 10, POST_TAIPU: 13, POST_DOUJISHIZHONG: 7,
-        }
         military_grade = {
             POST_ZUODUDU: 17, POST_DUDUTONGZHI: 17, POST_DUDUQIANSHI: 16,
             POST_ZONGBING: 14, POST_DUZHIHUISHI: 16, POST_JINYIWEI: 14,
@@ -488,7 +515,10 @@ class CareerMixin:
         if hasattr(person, "exam_year") and not hasattr(person, "entry_year"):
             # 在仕进士：现任初等官职在 junior_post（Scholar 无 post 字段）
             return junior_grade_of(getattr(person, "junior_post", ""))
-        return court_grade.get(post, 0)
+        # 朝臣沿用席位定义与详情的品级权威，不另维护易分歧的数值表。
+        # 阁臣的括注仅作说明；未知旧官名仍按未入流处理，不猜测别名。
+        pinji = POST_PINJI.get(post, "").split("（", 1)[0]
+        return next((grade for grade, label in PIN_DISPLAY.items() if label == pinji), 0)
 
     def _zhishi_display(self, person):
         """职事官段（全衔之「吏部尚书建极殿大学士」部分）。"""
@@ -540,7 +570,42 @@ class CareerMixin:
             since = getattr(person, "junior_since_year", self.year)
         else:
             since = getattr(person, "post_since_year", self.year)
-        tenured = (self.year - since) >= 3
+        until = self.year
+        if not is_scholar and not hasattr(person, "province") and not hasattr(person, "is_military"):
+            # 朝臣留存末任官职；闭任后不可把闲居/身后年份计入考满。
+            # 同职起复须匹配本次起任年，不能误用早先已经闭合的任期。
+            since = getattr(person, "post_since_year", None)
+            ids = set(getattr(person, "person_ids", None) or ())
+            ids.add(getattr(person, "id", None))
+            history = (getattr(self, "post_history", None) or {}).get(
+                getattr(person, "post", ""), []
+            ) or []
+            term = next((rec for rec in reversed(history)
+                         if rec.get("mid") in ids
+                         and (since is None or rec.get("start_year") == since)), None)
+            if term is not None:
+                since = term.get("start_year", since)
+            if since is None:
+                since = self.year
+            end = term.get("end_year") if term is not None else None
+            if end is not None:
+                until = min(until, end)
+            elif (getattr(person, "retired", False)
+                  or not getattr(person, "is_alive", True)
+                  or getattr(person, "available_local", False)
+                  or getattr(person, "recall_ready_year", 0)
+                  or (term is not None and term.get("exit"))):
+                # 旧档缺闭任年：不编造退职时间，保守地不凭观察年累资。
+                # 仅明确未退职而身故、且有卒年的记录可用卒年封顶。
+                death = getattr(person, "death_year", -1)
+                until = (min(until, death)
+                         if not getattr(person, "retired", False)
+                         and not getattr(person, "is_alive", True)
+                         and not getattr(person, "available_local", False)
+                         and not getattr(person, "recall_ready_year", 0)
+                         and isinstance(death, int) and death >= 0
+                         else since)
+        tenured = (until - since) >= 3
         if getattr(person, "tejin", False):
             sanjie = "特进光禄大夫"
         else:

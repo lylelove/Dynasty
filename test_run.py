@@ -1,7 +1,365 @@
 import sys
+import math
+import random
 from PySide6.QtWidgets import QApplication
 from main import DynastyApp
 
+
+def assert_court_entry_contract(window):
+    # 无统一 42 岁上限：年龄上界由授职时年龄减该职最低资历决定。
+    for m in window.ministers:
+        assert m.entry_year <= m.post_since_year <= window.year, "初仕/授职年序异常"
+        need = window._min_career_before_post(m.post)
+        entry_age = m.entry_year - m.birth_year
+        assert 18 <= entry_age <= m.post_since_year - m.birth_year - need, \
+            f"{m.name} 初仕年龄/授职资历异常: age={entry_age}, need={need}"
+
+
+TRANSFER_IDENTITY_FIELDS = ("personality", "zi", "nickname", "hao")
+
+
+def assert_transfer_identity_contract(before, after):
+    """A transfer changes the office object, not lifetime identity traits."""
+    for field in TRANSFER_IDENTITY_FIELDS:
+        assert getattr(after, field) == before[field], f"转任丢失终身属性: {field}"
+
+
+def assert_career_tail_contract(terms, entry_year, office_start_year, allowed_gaps=()):
+    """Require a complete backfilled tail; only explicitly attributed gaps pass."""
+    assert terms, "有初仕与现任间隔的官员必须有履历"
+    ordered = sorted(terms, key=lambda rec: rec["start_year"])
+    assert ordered[0]["start_year"] == entry_year, "履历未从初仕年起"
+    for rec in ordered:
+        assert rec["start_year"] < rec["end_year"], f"履历任期为空/倒置: {rec}"
+    for previous, following in zip(ordered, ordered[1:]):
+        gap = (previous["end_year"], following["start_year"], previous.get("exit", ""))
+        assert previous["end_year"] == following["start_year"] or gap in set(allowed_gaps), \
+            f"履历出现无归因空洞: {gap}"
+    assert ordered[-1]["end_year"] == office_start_year, \
+        f"履历尾段未接现职: {ordered[-1]} -> {office_start_year}"
+
+
+def assert_scholar_qualification_contract(window, scholars, waiting_status,
+                                         appointed_status, aged_out_status,
+                                         dead_status, aged_out_age):
+    """Waiting age is current; appointment age is reconstructed from its first real term."""
+    for scholar in scholars:
+        if scholar.status == waiting_status:
+            actual_age = window.year - scholar.birth_year
+            assert scholar.is_alive and scholar.age == actual_age, \
+                f"候铨年龄缓存失真: {scholar.name}"
+            assert actual_age <= aged_out_age, f"候铨池存在超龄者: {scholar.name}"
+            assert actual_age < scholar.death_age, f"候铨池存在到寿者: {scholar.name}"
+        elif scholar.status == appointed_status:
+            person = window.resolve_official_anywhere(scholar.id)
+            assert person is not None, f"释褐进士无当前身份: {scholar.name}"
+            ids = set(getattr(person, "person_ids", {person.id}))
+            office_starts = [
+                record["start_year"]
+                for history in (window.post_history, window.local_post_history)
+                for records in history.values()
+                for record in records
+                if record.get("mid") in ids
+            ]
+            assert office_starts, f"释褐进士无授官任期可核: {scholar.name}"
+            appointment_age = min(office_starts) - scholar.birth_year
+            assert 18 <= appointment_age <= aged_out_age, \
+                f"释褐时年龄超限: {scholar.name} age={appointment_age}"
+            assert appointment_age < scholar.death_age, \
+                f"到寿进士仍被授官: {scholar.name}"
+        elif scholar.status == aged_out_status:
+            assert scholar.age > aged_out_age, f"未超龄却列老于候选: {scholar.name}"
+        elif scholar.status == dead_status:
+            assert not scholar.is_alive and scholar.age >= scholar.death_age, \
+                f"卒者年龄/状态不符: {scholar.name}"
+
+
+def assert_jue_founder_distribution(founder_records, rank_names):
+    from collections import Counter
+
+    counts = Counter(record["rank"] for record in founder_records)
+    expected = {rank: count for rank, count in rank_names.items()}
+    assert counts == expected, f"开国爵位分布错误: {counts} != {expected}"
+
+
+def assert_jue_expense_delta(with_jue, without_jue, expected_stipend):
+    assert math.isclose(with_jue - without_jue, expected_stipend,
+                        rel_tol=0.0, abs_tol=0.05), \
+        f"爵禄岁出差额错误: {with_jue} - {without_jue} != {expected_stipend}"
+
+
+def assert_military_jue_fiscal_contract(window, expected_stipend):
+    ranks = {official.id: official.jue_rank for official in window.military_officials}
+    pending_war = getattr(window, "_war_cost_this_year", 0.0)
+    try:
+        # Hold every non-jue input fixed; the second real calculation removes only
+        # living holders' ranks, so the expense delta has a narrow oracle.
+        window._war_cost_this_year = 0.0
+        with_jue = window._fiscal_expense()
+        for official in window.military_officials:
+            if official.is_alive:
+                official.jue_rank = 0
+        without_jue = window._fiscal_expense()
+        assert_jue_expense_delta(with_jue, without_jue, expected_stipend)
+    finally:
+        for official in window.military_officials:
+            if official.id in ranks:
+                official.jue_rank = ranks[official.id]
+        window._war_cost_this_year = pending_war
+
+
+def assert_military_jue_lineage(window, holders):
+    for holder in holders:
+        if not holder.jue_hereditary:
+            continue
+        records = window.get_military_jue_history(holder.id)
+        assert records and records[0]["start_year"] == 0, \
+            f"世袭爵未溯至开国: {holder.name}"
+        for previous, following in zip(records, records[1:]):
+            if previous.get("end_reason") == "卒，子袭":
+                assert previous["end_year"] is not None \
+                    and following["start_year"] == previous["end_year"], \
+                    f"世袭爵账未闭合承接: {previous} -> {following}"
+                assert (following["rank"], following["hao"]) == \
+                    (previous["rank"], previous["hao"]), "承袭爵等/爵号改变"
+        opened = [record for record in records if record["end_year"] is None]
+        assert len(opened) == 1 and (opened[0]["rank"], opened[0]["hao"]) == \
+            (holder.jue_rank, holder.jue_hao), f"在世世爵账与持爵人不符: {holder.name}"
+
+
+def assert_no_criminal_gifts(window):
+    rosters = (
+        {p.id: p for p in getattr(window, "ministers", [])},
+        {p.id: p for p in getattr(window, "local_officials", [])},
+        {p.id: p for p in getattr(window, "military_officials", [])},
+    )
+    histories = (
+        getattr(window, "post_history", {}) or {},
+        getattr(window, "local_post_history", {}) or {},
+        getattr(window, "military_post_history", {}) or {},
+    )
+    for roster, history in zip(rosters, histories):
+        for records in history.values():
+            for record in records or []:
+                if record.get("exit") in ("赐死", "伏诛"):
+                    person = roster.get(record.get("mid"))
+                    assert person is not None and not getattr(person, "zengguan", ""), \
+                        f"罪死者不得赠官: {record}"
+
+
+def build_party_chart_if_available(window, chart_type):
+    """A legal no-party state has no party-specific chart to draw."""
+    if not window.parties:
+        return None
+    party = window.parties[0]
+    return chart_type(
+        party.power_history, party.leader_history,
+        [event for event in window.party_events if event.get("party_id") == party.id],
+        year_fmt=window.format_year_era,
+    )
+
+
+# A28c-F5: relational oracles, also AST-loaded by the bounded table-driven
+# tests/test_a28c_f5_contracts.py (never import this legacy long-running CLI).
+def a28c_terminal_snapshot(window):
+    """Freeze authoritative terminal ledgers, including nested model state."""
+    from copy import deepcopy
+
+    def plain(value):
+        if isinstance(value, dict):
+            return {key: plain(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [plain(item) for item in value]
+        if isinstance(value, set):
+            return sorted(plain(item) for item in value)
+        return plain(vars(value)) if hasattr(value, "__dict__") else value
+
+    fields = (
+        "year", "dynasty_age", "ongame", "dynasty_die", "dynasty_hp",
+        "dynasty_fall_reason", "dynasty_st", "emperor_id", "emperor",
+        "current_emperor_pid", "next_emperor_pid", "emperor_hp", "emperor_die",
+        "treasury", "last_fiscal_income", "last_fiscal_expense", "last_fiscal_net",
+        "_war_cost_this_year", "_fiscal_year_open", "dims", "dims_year_start",
+        "event_happened", "dynasty_hp_history", "listjson", "people",
+        "rebels", "steppe_strength", "steppe_khan", "steppe_heqin_khan",
+        "steppe_heqin_year", "heqin_last_year", "wokou_active",
+        "court_posts", "post_history", "local_posts", "local_post_history",
+        "military_posts", "military_post_history", "ministers", "local_officials",
+        "military_officials", "eunuchs", "eunuch_posts", "scholars", "parties",
+    )
+    return deepcopy({name: plain(getattr(window, name, None)) for name in fields})
+
+
+def assert_a28c_fiscal_contract(window, income, expense, treasury):
+    for field, expected in (
+        ("last_fiscal_income", income), ("last_fiscal_expense", expense),
+        ("last_fiscal_net", round(income - expense, 1)), ("treasury", treasury),
+        ("_war_cost_this_year", 0.0),
+    ):
+        assert math.isclose(getattr(window, field), expected, rel_tol=0, abs_tol=1e-9), \
+            f"当岁财政跨账不一致: {field} != {expected}"
+    assert window._fiscal_year_open is False, "年度结账后仍开放"
+    expected_caifu = max(0.0, min(100.0, 20.0 + window.treasury / 8.0))
+    assert math.isclose(window.get_dim("财赋"), expected_caifu, abs_tol=0.01), \
+        "终局/结账财赋未映射最终国库"
+
+
+def assert_a28c_war_contract(window, expected_rebels, expected_flags):
+    actual = [(r.id, r.status, r.strength, r.end_year) for r in window.rebels]
+    assert actual == expected_rebels, f"战争转移关系错误: {actual} != {expected_rebels}"
+    for rebel in window.rebels:
+        if rebel.status == "猖獗":
+            assert rebel.strength > 0, "活跃股兵势必须为正"
+    for field, expected in expected_flags.items():
+        assert getattr(window, field) == expected, f"战争终止旗标错误: {field}"
+
+
+def assert_a28c_terminal_contract(window, reason, identity, displayed):
+    pid, name, emperor_id = identity
+    assert window.dynasty_die and not window.ongame
+    assert window.dynasty_fall_reason == reason and window.dynasty_hp == 0
+    point = window.dynasty_hp_history[-1]
+    assert (point["year"], point["hp"], point["emperor_id"]) == \
+        (window.year, window.dynasty_hp, emperor_id), "终局与最后史点口径不一致"
+    assert len(window.listjson) == 1, "末帝重复或漏记"
+    record = window.listjson[-1]
+    assert (record["pid"], record["name"], record["id"]) == identity, "末帝身份串账"
+    person = next(p for p in window.people if p.id == pid)
+    assert person.name == name and not person.is_alive and person.hp == 0
+    assert person.death_year == window.year
+    assert "史臣曰" in window.event_happened[-1]["event"], "终论不是末笔"
+    assert window.event_happened[-1]["emperor_id"] == emperor_id
+    assert a28c_terminal_snapshot(window) == displayed, "终局展示后仍改写必要账目"
+
+
+def assert_a28c_heqin_contract(window, woman, expected_rank, title_name,
+                               expected_marriage, expected_stipend):
+    assert woman.female_rank == expected_rank, "和亲授封结果错误"
+    label = {1: "公主", 2: "郡主", 3: "县主"}[expected_rank]
+    assert (woman.title_name, woman.title) == (title_name, title_name + label)
+    assert woman.married == expected_marriage
+    assert woman.title_rank == 0 and not woman.has_title
+    if expected_marriage:
+        assert window.steppe_heqin_khan == expected_marriage
+        assert window.steppe_heqin_year == window.heqin_last_year == 61
+    assert math.isclose(window._clan_stipend_total, expected_stipend, abs_tol=1e-9), \
+        "次年女封岁禄未按公主 0.6 入账"
+
+
+def assert_official_ledgers(window):
+    """全量身份、现任开放任期与同年调任合同，不以能否解析为检查前提。"""
+    from dynasty.mixins.court import ALL_POSTS
+
+    roster = window.ministers + window.local_officials
+    identities = set()
+    for person in roster:
+        ids = set(person.person_ids)
+        assert person.id in ids and not identities.intersection(ids), "人物身份账冲突"
+        identities.update(ids)
+        assert all(window.resolve_official_anywhere(i) is person for i in ids), \
+            "人物身份账反查不一致"
+    local_keys = set(window._local_post_keys())
+    for seats, history, expected, lookup in (
+        (window.court_posts, window.post_history, set(ALL_POSTS), window.get_post_holder),
+        (window.local_posts, window.local_post_history, local_keys,
+         lambda key: window.get_post_official(*key)),
+    ):
+        assert set(seats) == expected and set(history) == expected, "席位/任期账缺键"
+        for key in expected:
+            holder = lookup(key)
+            assert holder is not None and holder.is_alive and not holder.retired, \
+                f"{key} 现任人物不存在或非在任"
+            records = history[key]
+            assert records, f"{key} 缺任期"
+            for rec in records:
+                assert window.resolve_official_anywhere(rec.get("mid")) is not None, \
+                    f"{key} 历任人物消失: {rec.get('mid')}"
+                end = rec["end_year"]
+                assert rec["start_year"] <= (window.year if end is None else end) <= window.year, \
+                    f"{key} 任期年序异常"
+            opened = [r for r in records if r["end_year"] is None]
+            assert len(opened) == 1, f"{key} 现任须恰有一条开放任期"
+            assert opened[0]["mid"] == holder.id \
+                and opened[0]["start_year"] == holder.post_since_year, \
+                f"{key} 开放任期不匹配现任"
+    seated = set(window.local_posts.values())
+    for key, records in window.local_post_history.items():
+        for rec in records:
+            current = window.resolve_official_anywhere(rec["mid"])
+            assert current is not None, f"历任人物消失: {rec['mid']}"
+            if rec.get("exit") == "升迁" and hasattr(current, "province") \
+                    and current.is_alive and not current.retired:
+                assert current.id in seated or current.awaiting_court, "升迁者未入朝/候擢/外补"
+            if rec.get("exit") == "调任":
+                assert rec["end_year"] is not None, "调任必须闭合旧任期"
+                arrivals = [
+                    (k, r) for k, terms in window.local_post_history.items() for r in terms
+                    if r is not rec and r["mid"] == rec["mid"]
+                    and r["start_year"] == rec["end_year"]
+                    and k[0] != key[0] and k[1] == key[1]
+                ]
+                assert arrivals, f"{rec['name']} 调任须同年出省同职承接"
+
+
+def assert_military_seats(window):
+    from dynasty.mixins.military import military_seat_keys, MILITARY_POST_PINJI
+
+    # 独立制度预期，不从生产列表拼回其自身；防枚举与消费者共同漏掉新席。
+    expected = {(c, p, 0) for c in ("中军", "左军", "右军", "前军", "后军")
+                for p in ("左都督", "都督同知", "都督佥事")}
+    expected.update((s, "总兵官", 0) for s in
+                    ("辽东", "宣府", "大同", "延绥", "宁夏", "甘肃", "蓟州", "山西", "固原"))
+    expected.update((s, "都指挥使", 0) for s in
+                    ("浙江", "江西", "湖广", "福建", "山东", "河南", "陕西", "四川"))
+    expected.update({("京营", "提督", 0), ("南京", "守备", 0),
+                     ("锦衣卫", "指挥使", 0), ("锦衣卫", "镇抚使", 0)})
+    keys = military_seat_keys()
+    assert len(keys) == len(set(keys)) == 36 and set(keys) == expected, "武官制度须为完整 36 席"
+    assert set(window.military_posts) == expected, "武官席位映射缺键"
+    floors = {"左都督": (5, 18), "都督同知": (4, 16), "都督佥事": (4, 13),
+              "总兵官": (3, 12), "都指挥使": (4, 14), "指挥使": (4, 16),
+              "镇抚使": (3, 12), "提督": (4, 16), "守备": (4, 13)}
+    assert set(floors) <= set(MILITARY_POST_PINJI), "military pinji table incomplete"
+    for key in keys:
+        w = window.get_military_post_official(*key)
+        assert w is not None and w.is_alive and not w.retired, f"{key} should be filled"
+        ability, service = floors[key[1]]
+        assert w.ability >= ability, f"{key} 武略不足"
+        assert window.year - w.entry_year >= service, f"{key} 行伍年数不足"
+
+
+def assert_startup_contract(window, expected_names):
+    assert window.year == window.dynasty_age == 0, "开局须为第 0 年"
+    assert window.ongame and not window.dynasty_die, "开局须在进行中"
+    assert (window.dynasty, window.emperor, window.yearNumber) == expected_names, "开局输入未落库"
+    assert window.get_person_by_id(window.current_emperor_pid) is not None, "开国帝身份缺失"
+    assert len(window.dynasty_hp_history) == 1 \
+        and window.dynasty_hp_history[0]["year"] == 0, "开局须立即记国运"
+    assert_court_entry_contract(window)
+    assert_official_ledgers(window)
+    assert_military_seats(window)
+
+
+def run_to_terminal(window, safety_limit, seed):
+    assert safety_limit > 0 and window.ongame and not window.dynasty_die, "须从未终局开始"
+    for _ in range(safety_limit):
+        before = window.year
+        window.gamemin()
+        assert window.year == before + 1, f"年度未推进: seed={seed}, year={before}"
+        if not window.ongame:
+            assert window.dynasty_die and window.dynasty_hp == 0, "停局却未亡国"
+            assert window.dynasty_fall_reason in {"天命", "绝嗣", "民变", "边衅"}, "终局缘由缺失"
+            assert window.dynasty_hp_history[-1]["year"] == window.year \
+                and window.dynasty_hp_history[-1]["hp"] == 0, "终局未记史"
+            return
+        assert not window.dynasty_die, "未终局状态矛盾"
+        assert window.dynasty_hp_history[-1]["year"] == window.year, "年度未记史"
+    assert False, f"安全上限未终局: limit={safety_limit}, seed={seed}, year={window.year}"
+
+
+# 频率不是单局不变量；分支概率由 tests/test_a28a_contracts.py 的定点样本检查。
+SMOKE_SEED = 20261201
+random.seed(SMOKE_SEED)
 app = QApplication(sys.argv)
 window = DynastyApp()
 
@@ -15,11 +373,9 @@ window.emperor_input.setText("李世民")
 window.year_number_input.setText("贞观")
 window.start_game_from_ui()
 
-# Run until the dynasty ends, or a safety limit is reached.
-for _ in range(5000):
-    if not window.ongame:
-        break
-    window.gamemin()
+# 开局快照不得被年度补员治愈；安全上限不是成功终止。
+assert_startup_contract(window, ("唐", "李世民", "贞观"))
+run_to_terminal(window, safety_limit=5000, seed=SMOKE_SEED)
 
 # Spot-check: chronicle rows carry emperor honorific when present
 events = [e for e in window.event_happened[1:] if e.get("event")]
@@ -44,13 +400,7 @@ assert all(p in POST_PINJI for p in ALL_POSTS), \
     f"missing pinji for {[p for p in ALL_POSTS if p not in POST_PINJI]}"
 
 # 仕途资历：阁臣/尚书/九卿/卿贰不得「刚入仕」；初仕早于（或等于）现职，仕途年数达标
-for m in window.ministers:
-    assert m.entry_year <= m.post_since_year, "初仕不得晚于现职就任"
-    min_before = window._min_career_before_post(m.post)
-    assert (m.post_since_year - m.entry_year) >= min_before, \
-        f"{m.name} 初仕至现职仅 {m.post_since_year - m.entry_year} 年（需 {min_before}）"
-    entry_age = m.entry_year - m.birth_year
-    assert 18 <= entry_age <= 42, f"{m.name} 初仕年龄异常: {entry_age}"
+assert_court_entry_contract(window)
 # 现任者仕途年数达标——绝无「本任尚书、入仕 0 年」
 for post in ALL_POSTS:
     m = window.get_post_holder(post)
@@ -114,7 +464,7 @@ for m in dead:
 alive_with_shihao = [m for m in window.ministers if m.is_alive and m.shihao]
 assert not alive_with_shihao, "living ministers should not yet have 谥号"
 
-# 去职原因应多样：不能几乎全是升迁/致仕
+# 单局仅查去职码值；多样性在独立测试中逐分支确定性覆盖。
 all_exits = []
 for p in ALL_POSTS:
     for rec in window.post_history[p]:
@@ -122,15 +472,6 @@ for p in ALL_POSTS:
             all_exits.append(rec["exit"])
 assert all_exits, "expected some closed terms with exit reasons"
 exit_set = set(all_exits)
-# 至少出现若干种非升迁去向
-non_promo = [e for e in all_exits if e != "升迁"]
-assert non_promo, "expected non-promotion exits"
-assert len(set(non_promo)) >= 3, \
-    f"exit reasons too homogeneous: {sorted(exit_set)}"
-# 升迁+致仕不应垄断全部非空去向
-promo_retire = sum(1 for e in all_exits if e in ("升迁", "致仕"))
-assert promo_retire < len(all_exits) * 0.85, \
-    f"升迁/致仕占比过高: {promo_retire}/{len(all_exits)} ({sorted(exit_set)})"
 # 码值均在已知表内
 unknown = exit_set - set(EXIT_LABELS.keys())
 assert not unknown, f"unknown exit codes: {unknown}"
@@ -250,7 +591,6 @@ for key, recs in window.local_post_history.items():
 assert local_exits, "expected some closed local terms"
 unknown_local = set(local_exits) - set(LOCAL_EXIT_LABELS.keys())
 assert not unknown_local, f"unknown local exit codes: {unknown_local}"
-assert len(set(local_exits)) >= 2, f"local exit reasons too homogeneous: {set(local_exits)}"
 
 # 候擢池：征诣阙下者不得同时占据地方席位；池内不得有已故/致仕者
 seated_ids = {oid for oid in window.local_posts.values() if oid is not None}
@@ -269,7 +609,8 @@ for key, recs in window.local_post_history.items():
             continue
         # 已出池：须已卒/致仕，或外补后重新在任（跨系统者由 person_ids 反查）
         cur = window.resolve_official_anywhere(rid)
-        if cur is not None and hasattr(cur, "province") and cur.is_alive and not cur.retired:
+        assert cur is not None, f"promoted-away official {rec['name']} vanished without a trace"
+        if hasattr(cur, "province") and cur.is_alive and not cur.retired:
             assert cur.id in seated_ids, \
                 f"promoted-away official {rec['name']} vanished without a trace"
 
@@ -284,13 +625,15 @@ for key, recs in window.local_post_history.items():
             for k2, recs2 in window.local_post_history.items()
             for r2 in recs2
             if r2 is not rec and r2.get("mid") == rid
-            and r2["start_year"] >= (rec["end_year"] or window.year)
+            and rec["end_year"] is not None and r2["start_year"] == rec["end_year"]
         ]
         assert successors, \
             f"transferred official {rec['name']} never arrived anywhere"
         k2, _r2 = min(successors, key=lambda kr: (kr[1]["start_year"], kr[0]))
         assert k2[0] != key[0], f"{rec['name']} 调任未出省（{key} -> {k2}）"
         assert k2[1] == key[1], f"{rec['name']} 调任变了官职（{key} -> {k2}）"
+
+assert_official_ledgers(window)
 
 # 科第渐盛：有科第出身者初仕年必为某科之年；开国之初荐举为主，
 # 王朝中后期入仕的文官大多有科第出身（散进士回溯，见 exam.py）
@@ -299,56 +642,16 @@ for p in window.ministers + window.local_officials:
     if getattr(p, "exam_origin", ""):
         assert p.entry_year in session_years, \
             f"{p.name} 科第出身而初仕年非科年: {p.entry_year}"
-early_civil = [p for p in window.ministers + window.local_officials if p.entry_year <= 12]
-if early_civil:
-    early_jinshi = sum(1 for p in early_civil if getattr(p, "exam_origin", ""))
-    assert early_jinshi / len(early_civil) <= 0.35, \
-        f"开国之初文官科第占比过高: {early_jinshi}/{len(early_civil)}"
-if window.year > 60:
-    late_civil = [
-        p for p in window.ministers + window.local_officials
-        if p.entry_year >= 40
-    ]
-    assert late_civil, "expected mid/late-dynasty civil entries"
-    late_jinshi = sum(1 for p in late_civil if getattr(p, "exam_origin", ""))
-    assert late_jinshi / len(late_civil) >= 0.6, \
-        f"中后期入仕文官科第占比过低: {late_jinshi}/{len(late_civil)}"
+# 不对单局科第比例设硬阈值；独立测试固定随机输入覆盖早/晚期概率边界。
 
-# 武官：五军都督府 5×2 席 + 九边总兵 9 席 + 都司 8 席 + 锦衣卫 1 席常满
+# 武官：现行 36 席；权威枚举须与独立制度预期一致。
 from dynasty.mixins.military import (
     BORDER_STATIONS, DUDU_COURTS, DUZHUI_PROVINCES, JINYIWEI_STATION,
     POST_ZONGBING, POST_ZUODUDU, POST_DUDUTONGZHI, POST_DUZHIHUISHI,
     POST_JINYIWEI, MILITARY_POST_PINJI,
     MILITARY_EXIT_LABELS, WU_SHIHAO_TOP, WU_SHIHAO_COMMON, WU_SHIHAO_MODEST,
 )
-assert window.military_posts, "military should be initialized"
-for court in DUDU_COURTS:
-    for post, need in ((POST_ZUODUDU, 18), (POST_DUDUTONGZHI, 16)):
-        w = window.get_military_post_official(court, post, 0)
-        assert w is not None and w.is_alive and not w.retired, \
-            f"{court}{post} should be filled"
-        floor = 5 if post == POST_ZUODUDU else 4
-        assert w.ability >= floor, f"{court}{post} ability {w.ability} < {floor}"
-        assert (window.year - w.entry_year) >= need, f"{court}{post}行伍年数不足"
-for station in BORDER_STATIONS:
-    w = window.get_military_post_official(station, POST_ZONGBING, 0)
-    assert w is not None and w.is_alive and not w.retired, \
-        f"{station}总兵 should be filled"
-    assert w.ability >= 3, f"{station}总兵 ability {w.ability} < 3"
-    assert (window.year - w.entry_year) >= 12, f"{station}总兵行伍年数不足"
-for prov in DUZHUI_PROVINCES:
-    w = window.get_military_post_official(prov, POST_DUZHIHUISHI, 0)
-    assert w is not None and w.is_alive and not w.retired, \
-        f"{prov}都指挥使 should be filled"
-    assert w.ability >= 4, f"{prov}都指挥使 ability {w.ability} < 4"
-    assert (window.year - w.entry_year) >= 14, f"{prov}都指挥使行伍年数不足"
-jw = window.get_military_post_official(JINYIWEI_STATION, POST_JINYIWEI, 0)
-assert jw is not None and jw.is_alive and not jw.retired, "锦衣卫指挥使 should be filled"
-assert jw.ability >= 4, f"锦衣卫指挥使 ability {jw.ability} < 4"
-assert (window.year - jw.entry_year) >= 16, "锦衣卫指挥使行伍年数不足"
-assert all(p in MILITARY_POST_PINJI for p in
-           (POST_ZUODUDU, POST_DUDUTONGZHI, POST_ZONGBING, POST_DUZHIHUISHI, POST_JINYIWEI)), \
-    "military pinji table incomplete"
+assert_military_seats(window)
 assert all(w.name[0] != window.emperor_firstname for w in window.military_officials), \
     "military officials should not share the imperial surname"
 # 武官 ID 与文官共用计数器，不得冲突
@@ -385,6 +688,8 @@ from dynasty.mixins.nobility import (
 assert window.military_jue_history, "封爵账应有记录（开国大封）"
 founder_recs = [r for r in window.military_jue_history if r["start_year"] == 0]
 assert len(founder_recs) == 12, f"开国应封 12 员（公3侯5伯4），实为 {len(founder_recs)}"
+from dynasty.mixins.nobility import JUE_FOUNDER_COUNTS
+assert_jue_founder_distribution(founder_recs, JUE_FOUNDER_COUNTS)
 for rec in window.military_jue_history:
     assert rec["rank"] in JUE_RANK_NAMES and rec["hao"], f"封爵账字段异常: {rec}"
     assert rec["end_year"] is None or rec["end_year"] >= rec["start_year"], \
@@ -404,6 +709,7 @@ for w in alive_jue:
         f"爵名拼接异常: {military_jue_display(w)}"
     # 世袭者皆开国血脉（首封之年为开局年）；流爵不传袭
     assert isinstance(w.jue_hereditary, bool)
+assert_military_jue_lineage(window, alive_jue)
 # 爵谥并载：身后闭账者谥入封爵账；勋臣之谥从优（不获次等谥）；爵谥合称成式
 from dynasty.mixins.nobility import military_jue_title_display
 for rec in window.military_jue_history:
@@ -422,9 +728,8 @@ _jue_stipend = sum(
     JUE_STIPEND_BY_RANK.get(w.jue_rank, 0.0)
     for w in window.military_officials if w.is_alive and w.jue_rank
 )
-_pending_war = getattr(window, "_war_cost_this_year", 0.0)   # 试算不改当年度军费
-assert window._fiscal_expense() >= _jue_stipend, "勋臣爵禄应入岁出"
-window._war_cost_this_year = _pending_war
+assert_military_jue_fiscal_contract(window, _jue_stipend)
+assert_no_criminal_gifts(window)
 # 武备页 UI：勋臣世爵表与花名册爵位列（离屏构建不崩）
 window.update_military_ui()
 assert window.jue_table.rowCount() == len(alive_jue), \
@@ -508,12 +813,16 @@ for s in window.scholars:
         assert 1 <= s.rank <= 3, f"一甲名次应在三鼎甲之内: {s.rank}"
     if s.status == SCHOLAR_STATUS_WAITING:
         assert s.is_alive, f"候铨进士 {s.name} 不应在世标志为否"
-        assert (window.year - s.birth_year) <= SCHOLAR_AGED_OUT_AGE + 1, \
+        assert (window.year - s.birth_year) <= SCHOLAR_AGED_OUT_AGE, \
             f"候铨池存在超龄者: {s.name}"
     if s.status == SCHOLAR_STATUS_DEAD:
         assert not s.is_alive and s.death_year >= 0, f"{s.name} 卒者标记不一致"
     if s.status == SCHOLAR_STATUS_APPOINTED:
         assert s.appoint_note, f"释褐进士 {s.name} 缺释褐去向"
+assert_scholar_qualification_contract(
+    window, window.scholars, SCHOLAR_STATUS_WAITING, SCHOLAR_STATUS_APPOINTED,
+    SCHOLAR_STATUS_AGED_OUT, SCHOLAR_STATUS_DEAD, SCHOLAR_AGED_OUT_AGE,
+)
 # 每科一甲恰三人，名次为 1/2/3 且才学定名次（状元 ≥ 榜眼 ≥ 探花）
 for sess in window.exam_sessions:
     grads = [window.get_scholar_by_id(sid) for sid in sess["scholar_ids"]]
@@ -737,13 +1046,9 @@ for p in window.parties:
 from dynasty.party_chart import PartyPowerChartWidget, event_short_label
 assert event_short_label("某党交章弹劾某官") == "弹劾"
 assert event_short_label("某党势倾朝野，兴大狱") == "党狱"
-p0 = window.parties[0]
-chart_w = PartyPowerChartWidget(
-    p0.power_history, p0.leader_history,
-    [e for e in window.party_events if e.get("party_id") == p0.id],
-    year_fmt=window.format_year_era,
-)
-assert chart_w.grab() and not chart_w.grab().isNull(), "chart should render headless"
+chart_w = build_party_chart_if_available(window, PartyPowerChartWidget)
+if chart_w is not None:
+    assert chart_w.grab() and not chart_w.grab().isNull(), "chart should render headless"
 # 党籍不悬空：任何官员的 party_id 必指向现存党（解散即褫籍）
 for o in window.ministers + window.local_officials:
     if o.party_id is not None:
@@ -949,6 +1254,10 @@ saved_treasury = window.treasury
 saved_events = len(window.event_happened)
 payload = window.build_save_payload()
 payload = _json.loads(_json.dumps(payload))  # 经真实 JSON 序列化回环
+# 已存载荷已与窗口脱离；先扰动值、拆开别名并清空索引，空操作 loader 不得蒙混过关。
+window.treasury = saved_treasury + 1.0
+window.shoufu_history = list(window.shoufu_history)
+window.people_by_id = {}
 window.apply_save_payload(payload)
 # 严格回环：存 → 读 → 再存，两份载荷逐字段一致（引用保序、骰值不重掷的硬校验）
 payload2 = _json.loads(_json.dumps(window.build_save_payload()))
@@ -964,6 +1273,9 @@ assert window.empress_name == saved_empress and window.treasury == saved_treasur
 assert len(window.event_happened) == saved_events
 assert window.get_person_by_id(window.current_emperor_pid) is not None, \
     "load should rebuild people_by_id index"
+assert len(window.people_by_id) == len(window.people) and all(
+    window.people_by_id.get(p.id) is p for p in window.people
+), "load index should reference the loaded people"
 # 读档后继续推进三年：系统照常演化。
 # 读档后三年内亡国亦为合法演化之果（天寿将尽之局），只核年份推进与终局账目，
 # 不以「必须活满三年」判读档有损。
@@ -1023,14 +1335,27 @@ if emp_person is not None:
         diborn_sons = [s for s in window.get_sons_by_birth(emp_person) if s.is_diborn]
         if diborn_sons and window.next_emperor_pid is not None:
             heir = window.get_person_by_id(window.next_emperor_pid)
-            if heir is not None:
-                assert heir.is_diborn, "有嫡子在，储君应为嫡出"
+            assert heir is not None and heir.is_alive and heir.gender == "M", \
+                "储君须为在世男系宗室"
+            # 非帝宗室之子不记嫡庶；代位皇孙须查其所属的帝之子支。
+            heir_branch = heir
+            _heir_ancestors = set()
+            while heir_branch.father_id != emp_person.id:
+                assert heir_branch.id not in _heir_ancestors, "储君父系不得成环"
+                _heir_ancestors.add(heir_branch.id)
+                _child_id = heir_branch.id
+                heir_branch = window.get_person_by_id(heir_branch.father_id)
+                assert heir_branch is not None and heir_branch.gender == "M" \
+                    and _child_id in heir_branch.children, "储君须出自皇帝男系子支"
+                assert not heir_branch.is_alive, "代位不得越过在世父祖"
+            assert heir_branch.id in emp_person.children and heir_branch.is_diborn, \
+                "有嫡子在，储君须出自嫡支（可由已故嫡子之后代位）"
 # 官员志节字段：野心/清望皆在 1–9 量纲
 for o in window.ministers + window.local_officials:
     assert 1 <= getattr(o, "ambition", 5) <= 9, f"{o.name} ambition out of range"
     assert 1 <= getattr(o, "integrity", 5) <= 9, f"{o.name} integrity out of range"
 # 人物绑定纪事：subject 字段结构合法（触发与否系于时势，不强制存在）
-for e in events:
+for e in window.event_happened:
     if "subject" in e:
         assert e.get("subject"), "subject 字段不应为空"
 # 和亲账目：年份不超前、公主已字
@@ -1047,8 +1372,13 @@ if window.clan_regent_pid is not None:
     assert regent is not None and regent.is_alive and regent.gender == "M" \
         and regent.title_rank == 1, "辅政王须为在世亲王"
     assert window.clan_regent_emperor_id == window.emperor_id
-# 宗禄占比有界（0–1）
-assert 0.0 <= getattr(window, "_clan_stipend_ratio", 0.0) <= 1.0
+# 宗禄/岁入是费用收入比，入不敷出时可超过 1；缺字段/非数/非有限/负值仍为坏数据。
+# 此处不按现名册重算：度支之后宗室可能已经生卒、晋封，已不是同一账期。
+_clan_stipend_ratio = getattr(window, "_clan_stipend_ratio", None)
+assert isinstance(_clan_stipend_ratio, (int, float)) \
+    and not isinstance(_clan_stipend_ratio, bool) \
+    and math.isfinite(_clan_stipend_ratio) and _clan_stipend_ratio >= 0.0, \
+    "宗禄占岁入之比须为有限非负数（可超过 1）"
 
 # ===== 旧档迁移：v1 存档缺新字段，读入自动补默认值并可继续演化 =====
 old_payload = _json.loads(_json.dumps(payload))

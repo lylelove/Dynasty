@@ -111,13 +111,20 @@ class EmperorMixin:
                     emp_person.death_year = self.year
 
                 if self.ongame:
-                    self.gamemin_shihao()
+                    # 先穷尽原有继承与遗腹子兜底，实际绝嗣的末帝不得营陵。
+                    # 不能仅以此刻无现存男嗣判绝，否则会误伤遗腹子续统。
+                    succ_id = self.find_successor()
+                    if succ_id is None and self.emperor_age >= 14:
+                        succ_id = self.spawn_posthumous_heir(emp_person)
+
+                    self.gamemin_shihao(bury=succ_id is not None)
                     if emp_person:
                         emp_person.shihao = self.shihao
                         emp_person.miaohao = self.miaohao
 
-                    # 山陵营建之费：崩则营陵（国亡之崩不在此支，无此费）
-                    self.treasury = max(0.0, getattr(self, "treasury", 0.0) - 20.0)
+                    # 有嗣续统方营陵；本次死亡即绝嗣者沿用亡国无所葬口径。
+                    if succ_id is not None:
+                        self.treasury = max(0.0, getattr(self, "treasury", 0.0) - 20.0)
 
                     # 帝崩纪事与「史臣曰」：编年骨架至此不再缺页
                     # （亡国破京另有终笔，不于此重复）
@@ -143,12 +150,6 @@ class EmperorMixin:
                     self.gamemin_emperor_change()
                     self.emperor_hp = 0
 
-                    # Find successor
-                    succ_id = self.find_successor()
-                    if succ_id is None and self.emperor_age >= 14:
-                        # 帝崩无嗣且宗室无男丁：遗腹子承统，免王朝嗣绝中道倾覆
-                        # （年未及生育之龄者无从遗腹，仍依绝嗣终局）
-                        succ_id = self.spawn_posthumous_heir(emp_person)
                     if succ_id is None:
                         # No successor found, dynasty ends
                         # 上方 gamemin_emperor_change() 已记录末帝，此处不可再记，否则重复
@@ -183,7 +184,12 @@ class EmperorMixin:
         师儒寂寥而宫闱用事则暗弱如故。性习「好学」者进益更笃。"""
         self.education_done = True
         tutor = self._pick_emperor_tutor()
-        regency = self.harem_regency_active() if hasattr(self, "harem_regency_active") else False
+        # 摄政是幼年在位期间已经发生过的事实，而不是冠礼时的即时宫闱状态。
+        # 该账挂在今上 Person 上，因而不会随 current_emperor_pid 换代串给下一帝；
+        # 旧档没有此字段时保守视为没有已证摄政，不以年龄或太后曾在推断。
+        emp_person = self.get_person_by_id(self.current_emperor_pid)
+        regency_history = getattr(emp_person, "regency_history", None) if emp_person else None
+        regency = isinstance(regency_history, list) and bool(regency_history)
         delta = 0
         if tutor is not None and tutor.ability >= 7:
             delta = random.choice((1, 1, 2))
@@ -514,13 +520,28 @@ class EmperorMixin:
                     if self.miaohao:
                         break
             if not self.miaohao:
-                # 末帝短祚幼主与久任长君分用不同兜底
-                if age < 20 or "duanzuo" in tags:
-                    self.miaohao = "哀宗" if "哀宗" not in self.used_miaohao else "怀宗"
-                else:
-                    self.miaohao = "元宗"
+                self.miaohao = self._miaohao_exhaustion_fallback(age, reign_years, tags)
 
         self.used_miaohao.append(self.miaohao)
+
+    def _miaohao_exhaustion_fallback(self, age, reign_years, tags):
+        """原池耗尽后保留合资格旧兜底，再以明确的续号扩展显示名。
+
+        仅据已登记或仍可见的史册/人物避重，不追改旧档重名、不推测缺失历史。
+        续号也写入 used_miaohao，读档后无须额外计数器即可继续避重。
+        """
+        used = set(self.used_miaohao)
+        used.update(row.get("miaohao", "") for row in getattr(self, "listjson", []))
+        used.update(getattr(person, "miaohao", "") for person in getattr(self, "people", []))
+        candidates = ["哀宗", "怀宗"] if age < 20 or "duanzuo" in tags else ["元宗"]
+        for name in candidates:
+            if name not in used and self._posthumous_age_ok(name, age, reign_years):
+                return name
+        # 此为资源耗尽后的显示续号，并非再授另一人的既有庙号或复用开国名。
+        number = 1
+        while f"续宗（{number}）" in used:
+            number += 1
+        return f"续宗（{number}）"
 
     def _assign_shihao_from_merit(self, eval_result):
         merit = eval_result["merit"]
@@ -693,7 +714,7 @@ class EmperorMixin:
                 "沉迷酒色，丧权辱国",
             ])
 
-    def gamemin_shihao(self):
+    def gamemin_shihao(self, *, bury=True):
         """驾崩/亡国时，据整个在位期间的功绩认定庙号、谥号与史评。"""
         self.track_reign_dynasty_fortune()
         eval_result = self.evaluate_reign_merit()
@@ -701,7 +722,7 @@ class EmperorMixin:
         # 「史臣曰」在位总评：崩纪与实录存其原文（一次成文，不重掷异词）
         self._last_shichen = fl.shichen_yu_reign(eval_result)
         # 山陵：谥庙既定，营陵赐名（亡国之岁无所葬）
-        self._current_ling = self._assign_mausoleum()
+        self._current_ling = self._assign_mausoleum() if bury else None
 
         self._assign_miaohao_from_merit(eval_result)
         self._assign_shihao_from_merit(eval_result)
@@ -712,6 +733,7 @@ class EmperorMixin:
         total_reign_years = sum(item["years"] for item in nianhao_history)
         merit_info = getattr(self, "_last_reign_merit", None) or {}
         emp_person = self.get_person_by_id(self.current_emperor_pid)
+        ling = getattr(self, "_current_ling", "")
         self.listjson.append({
             "id": self.emperor_id,
             "pid": self.current_emperor_pid,
@@ -735,7 +757,7 @@ class EmperorMixin:
             # 性习（登基掷定，见 Person.traits）、葬陵与「史臣曰」原文
             # （ling=None 专记亡国之君：崩后未及营陵）
             "traits": list(getattr(emp_person, "traits", None) or []) if emp_person else [],
-            "ling": getattr(self, "_current_ling", "") or (None if self.dynasty_die else ""),
+            "ling": ling if ling is None else (ling or (None if self.dynasty_die else "")),
             "shichen": getattr(self, "_last_shichen", ""),
         })
 
@@ -802,7 +824,13 @@ class EmperorMixin:
             succ.zunhao = self.emperor_zunhao
 
         # 即位纪事：继统名分与建元取义（柩前即位纪于崩年，明年改元）
-        self._record_accession(prev_emperor_pid, was_crown)
+        # dio 稍后才提交新帝序；此条已指向新君，显式绑定其序号，
+        # 不提前改全局帝序，以免干扰先帝归档与后宫换代的交接顺序。
+        self._record_accession(prev_emperor_pid, was_crown, self.emperor_id + 1)
+
+        # 前朝储位已用于本次即位身份；成功换代后，本帝尚未册储。
+        if self.current_emperor_pid != prev_emperor_pid:
+            self.crown_prince_pid = None
 
         # 帝德开局：冲年践祚者待亲政教育，怠政计数清零
         self.minor_accession = self.emperor_age < 14
@@ -818,11 +846,11 @@ class EmperorMixin:
 
         self.reset_reign_fortune_tracking()
 
-    def _record_accession(self, prev_pid, was_crown):
-        """即位纪事：按继统名分成文（储承/皇子/弟及/代位/旁支）+ 建元取义。
+    def _record_accession(self, prev_pid, was_crown, accession_emperor_id):
+        """即位纪事：按继统名分成文（储承/皇子/兄弟/代位/旁支）+ 建元取义。
 
         关系自人物档案推断：succ.father 即大行皇帝者为皇子（曾立储者
-        称太子践祚）；同父者为兄终弟及；父在大行皇帝诸子之列者为
+        称太子践祚）；同父者据出生年、同年据 ID 分长幼；父在大行皇帝诸子之列者为
         代位皇孙；余皆旁支入继。遗腹子承统另有纪事，不于此重复。
         """
         succ = self.get_person_by_id(self.current_emperor_pid)
@@ -836,6 +864,14 @@ class EmperorMixin:
             and succ.father_id == prev.father_id
         ):
             rel = "brother"
+            prev_birth = getattr(prev, "birth_year", None)
+            succ_birth = getattr(succ, "birth_year", None)
+            # 嫡庶影响继位次序，不代表长幼；缺出生年时不据年龄或嫡序猜测。
+            if type(prev_birth) is int and type(succ_birth) is int:
+                if (succ_birth, succ.id) < (prev_birth, prev.id):
+                    rel = "elder_brother"
+                elif (succ_birth, succ.id) > (prev_birth, prev.id):
+                    rel = "younger_brother"
         elif (
             prev is not None and succ.father_id is not None
             and succ.father_id in prev.children
@@ -844,12 +880,15 @@ class EmperorMixin:
         else:
             rel = "collateral"
         text = fl.accession_text(
-            succ.name, self.yearNumber, rel, self.emperor_age, is_crown=was_crown
+            succ.name, self.yearNumber, rel, self.emperor_age,
+            # 「曾立储」只把大行帝的亲子提升为皇太子；代位皇孙等
+            # 关系身份优先，不能被前置的储位标记覆盖。
+            is_crown=was_crown and rel == "crown",
         )
         self.event_happened.append({
             "time": self.era_time_now(),
             "emperor": self.emperor_zunhao or self.emperor or "",
-            "emperor_id": self.emperor_id,
+            "emperor_id": accession_emperor_id,
             "event": text,
         })
 
@@ -920,5 +959,7 @@ class EmperorMixin:
         self.gamemin_emperor_new()
         self.start_new_emperor_nianhao_history()
         self.emperor_id += 1
+        # 新君 id 已提交：首次展示及本年生育前换代，年度摄政/宠衰仍留在原阶段。
+        self._harem_new_emperor_check()
         self.ongame = True
         self.update_ui()

@@ -97,7 +97,11 @@ class DimensionsMixin:
         self._dim_drift_lizhi()
         self._dim_drift_junbei()
 
+        # 度支后的钞掠、倭警及当年军费已结清；此时才更新年末投影，
+        # 不改变战事等中间调用读取的财政阶段财赋。
+        self.sync_caifu_from_treasury()
         self._append_dim_hint()
+        # 保留最近年末终值供旧调用方取用；本年 UI 趋势只读年初冻结的 dims_year_start。
         self.dims_prev = dict(self.dims)
 
     def _dim_drift_lizhi(self):

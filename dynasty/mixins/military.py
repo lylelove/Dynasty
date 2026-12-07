@@ -196,6 +196,14 @@ class MilitaryMixin:
             return 12
         return 12
 
+    def _military_meets_service_floor(self, w, post):
+        """校验候选人就任目标职前的行伍年资门槛。"""
+        return (
+            w is not None
+            and (self.year - w.entry_year)
+            >= self._min_career_before_military_post(post)
+        )
+
     def _min_ability_for_military_post(self, post):
         """该职最低武略门槛。"""
         if post == POST_ZUODUDU:
@@ -353,6 +361,11 @@ class MilitaryMixin:
         elif w.ability >= 8 and w.merit >= 5:
             w.zengguan = "少保"
 
+    def _mark_military_disgraced(self, w):
+        """记罪并执行罪废夺爵副作用；适用于卸任与戴罪降用。"""
+        w.disgraced = True
+        self._military_jue_strip(w)
+
     def _remove_military_official(self, w, key, exit_reason, event_text=None,
                                   fallen_in_battle=False):
         """统一卸任：闭合任期、清空席位、按去向处理生死。"""
@@ -362,17 +375,23 @@ class MilitaryMixin:
             w.is_alive = False
             w.death_year = self.year
             w.retired = True
-            # 谥先于赠官追封：身后封爵闭账录谥（见 nobility._close_jue_record）
-            if exit_reason not in MILITARY_EXIT_NO_SHIHAO:
-                self._grant_military_shihao(w, fallen_in_battle=fallen_in_battle)
-            self._grant_military_posthumous(w, fallen_in_battle=fallen_in_battle)
-            # 身后之分野：罪死夺爵、世爵子承、流爵爵除（见 nobility.py）
+            criminal_death = exit_reason in ("赐死", "伏诛")
+            if criminal_death:
+                # 罪死先定罪，再结束身后荣典分支；不得让罪臣获得追封、赠官
+                # 或谥号，也不得先写一笔随后再以「削爵」反转的爵账。
+                self._mark_military_disgraced(w)
+            else:
+                # 谥先于赠官追封：身后封爵闭账录谥（见
+                # nobility._close_jue_record）。罪死不进入此荣典分支。
+                if exit_reason not in MILITARY_EXIT_NO_SHIHAO:
+                    self._grant_military_shihao(w, fallen_in_battle=fallen_in_battle)
+                self._grant_military_posthumous(w, fallen_in_battle=fallen_in_battle)
+            # 身后之分野：罪死按削爵配额处理，世爵子承、流爵止其身。
             self._military_jue_on_death(w, exit_reason)
         else:
             w.retired = True
             if exit_reason in ("罢", "劾罢", "削职", "降", "谪贬"):
-                w.disgraced = True
-                self._military_jue_strip(w)
+                self._mark_military_disgraced(w)
         if event_text:
             self._append_military_event(event_text)
 
@@ -459,6 +478,7 @@ class MilitaryMixin:
                     None,
                 )
                 if target is not None:
+                    self._mark_military_disgraced(w)
                     self._move_military_official(w, key, target, "降")
                     self._append_military_event(
                         f"{military_post_display(station, post)}{w.name}偾事，"
@@ -493,7 +513,7 @@ class MilitaryMixin:
                 continue
             if (self.year - w.post_since_year) < TERM_MIN_ZONGBING:
                 continue
-            if (self.year - w.entry_year) < self._min_career_before_military_post(POST_ZUODUDU):
+            if not self._military_meets_service_floor(w, POST_ZUODUDU):
                 continue
             if best is None or w.ability > best.ability or (
                 w.ability == best.ability and w.merit > best.merit
@@ -501,8 +521,8 @@ class MilitaryMixin:
                 best = w
         return best
 
-    def _best_duzhui_for_tongzhi(self):
-        """堪升都督同知的在任都指挥使：武略≥4、行伍满年者，择最优。"""
+    def _best_duzhui_for_tongzhi(self, target_post=POST_DUDUTONGZHI):
+        """堪升都督职位的在任都指挥使，按目标职位行伍门槛择优。"""
         best = None
         for prov in DUZHUI_PROVINCES:
             w = self.get_military_post_official(prov, POST_DUZHIHUISHI, 0)
@@ -512,7 +532,7 @@ class MilitaryMixin:
                 continue
             if (self.year - w.post_since_year) < TERM_MIN_DUZHUI:
                 continue
-            if (self.year - w.entry_year) < self._min_career_before_military_post(POST_DUDUTONGZHI):
+            if not self._military_meets_service_floor(w, target_post):
                 continue
             if best is None or w.ability > best.ability or (
                 w.ability == best.ability and w.merit > best.merit
@@ -628,7 +648,12 @@ class MilitaryMixin:
             chance = TERM_END_BASE + (tenure - min_term) * TERM_END_EXTRA
             if random.random() >= chance:
                 continue
-            if post == POST_ZONGBING and w.ability >= 7 and w.merit >= 2:
+            if (
+                post == POST_ZONGBING
+                and w.ability >= 7
+                and w.merit >= 2
+                and self._military_meets_service_floor(w, POST_ZUODUDU)
+            ):
                 # 功高等擢：今岁都督府有虚位方擢（虚位于 aging 阶段产生）
                 vacant_dudu = next(
                     (k for k in military_seat_keys()
@@ -670,9 +695,11 @@ class MilitaryMixin:
                 continue
             # 府内序进：同知升左都督（五府故事，贰职递补）；佥事亦可序进同知后再进
             tongzhi = self.get_military_post_official(court, POST_DUDUTONGZHI, 0)
-            if tongzhi is not None and tongzhi.ability >= 5 and (
-                self.year - tongzhi.entry_year
-            ) >= self._min_career_before_military_post(POST_ZUODUDU):
+            if (
+                tongzhi is not None
+                and tongzhi.ability >= 5
+                and self._military_meets_service_floor(tongzhi, POST_ZUODUDU)
+            ):
                 self._move_military_official(
                     tongzhi, (court, POST_DUDUTONGZHI, 0), key, "升迁",
                 )
@@ -682,9 +709,12 @@ class MilitaryMixin:
                 continue
             # 佥事序进（资深佥事亦堪大用）
             qianshi = self.get_military_post_official(court, POST_DUDUQIANSHI, 0)
-            if qianshi is not None and qianshi.ability >= 6 and qianshi.merit >= 2 and (
-                self.year - qianshi.entry_year
-            ) >= self._min_career_before_military_post(POST_ZUODUDU):
+            if (
+                qianshi is not None
+                and qianshi.ability >= 6
+                and qianshi.merit >= 2
+                and self._military_meets_service_floor(qianshi, POST_ZUODUDU)
+            ):
                 self._move_military_official(
                     qianshi, (court, POST_DUDUQIANSHI, 0), key, "升迁",
                 )
@@ -694,7 +724,9 @@ class MilitaryMixin:
                 continue
             best = self._best_zongbing_for_dudu()
             if best is None:
-                best = self._best_duzhui_for_tongzhi()
+                best = self._best_duzhui_for_tongzhi(
+                    target_post=POST_ZUODUDU,
+                )
             if best is not None:
                 src_station = best.station
                 old_key = self._find_military_key(best)
@@ -735,6 +767,8 @@ class MilitaryMixin:
                         f"擢为{court}都督府都督同知。"
                     )
                 continue
+            if self._recall_jue_for_vacancy(court, POST_DUDUTONGZHI):
+                continue
             self.recruit_military(POST_DUDUTONGZHI, court,
                                    min_age=43, max_age=56)
         for court in DUDU_COURTS:
@@ -751,6 +785,8 @@ class MilitaryMixin:
                         f"以军功擢{src_station}守将{best.name}为{court}都督府都督佥事。"
                     )
                 continue
+            if self._recall_jue_for_vacancy(court, POST_DUDUQIANSHI):
+                continue
             self.recruit_military(POST_DUDUQIANSHI, court,
                                    min_age=40, max_age=54)
         for station in BORDER_STATIONS:
@@ -764,6 +800,8 @@ class MilitaryMixin:
         for prov in DUZHUI_PROVINCES:
             key = (prov, POST_DUZHIHUISHI, 0)
             if self.military_posts.get(key) is not None:
+                continue
+            if self._recall_jue_for_vacancy(prov, POST_DUZHIHUISHI):
                 continue
             self.recruit_military(POST_DUZHIHUISHI, prov,
                                    min_age=40, max_age=54)
@@ -779,8 +817,11 @@ class MilitaryMixin:
                     f"以宿将{best.name}提督京营戎政，总练五军三千神机诸营。"
                 )
             else:
-                self.recruit_military(POST_TIDU_JINGYING, JINGYING_STATION,
-                                       min_age=45, max_age=58)
+                if not self._recall_jue_for_vacancy(
+                    JINGYING_STATION, POST_TIDU_JINGYING,
+                ):
+                    self.recruit_military(POST_TIDU_JINGYING, JINGYING_STATION,
+                                           min_age=45, max_age=58)
         # 南京守备：留都重镇，择优自佥事/都司
         key = (NANJING_STATION, POST_SHOUBEI, 0)
         if self.military_posts.get(key) is None:
@@ -792,16 +833,23 @@ class MilitaryMixin:
                     f"以{best.station}宿将{best.name}守备南京，节制留都军务。"
                 )
             else:
-                self.recruit_military(POST_SHOUBEI, NANJING_STATION,
-                                       min_age=43, max_age=56)
+                if not self._recall_jue_for_vacancy(NANJING_STATION, POST_SHOUBEI):
+                    self.recruit_military(POST_SHOUBEI, NANJING_STATION,
+                                           min_age=43, max_age=56)
         key = (JINYIWEI_STATION, POST_JINYIWEI, 0)
         if self.military_posts.get(key) is None:
-            self.recruit_military(POST_JINYIWEI, JINYIWEI_STATION,
-                                   min_age=40, max_age=54)
+            if not self._recall_jue_for_vacancy(
+                JINYIWEI_STATION, POST_JINYIWEI,
+            ):
+                self.recruit_military(POST_JINYIWEI, JINYIWEI_STATION,
+                                       min_age=40, max_age=54)
         key = (JINYIWEI_STATION, POST_ZHENFUSHI, 0)
         if self.military_posts.get(key) is None:
-            self.recruit_military(POST_ZHENFUSHI, JINYIWEI_STATION,
-                                   min_age=38, max_age=52)
+            if not self._recall_jue_for_vacancy(
+                JINYIWEI_STATION, POST_ZHENFUSHI,
+            ):
+                self.recruit_military(POST_ZHENFUSHI, JINYIWEI_STATION,
+                                       min_age=38, max_age=52)
         # 兜底：仍空者直接简用宿将，保证 36 席常满（防极端情形下选才阈值过严而虚位逾年）
         for key in military_seat_keys():
             if self.military_posts.get(key) is None:
@@ -826,6 +874,11 @@ class MilitaryMixin:
                     self.recruit_military(post, station, min_age=38, max_age=52)
                 else:
                     self.recruit_military(post, station)
+
+    def _recall_jue_for_vacancy(self, station, post):
+        """普通补员前先起复有资历的世爵武臣（兼容精简测试宿主）。"""
+        recall = getattr(self, "_jue_recall_for_post", None)
+        return bool(recall and recall(station, post))
 
     def _move_military_official(self, w, old_key, new_key, exit_reason):
         """移任（升迁/降用）：闭合旧任期、就任新席位。"""
@@ -994,15 +1047,13 @@ class MilitaryMixin:
                 break
 
     def get_military_career(self, wid):
-        """某武官各席履历，按就任年排序。"""
+        """某武官本人各席履历，按就任年排序，不混入袭爵亲属履历。"""
         if wid is None:
             return []
-        w = self.get_military_by_id(wid)
-        ids = set(getattr(w, "person_ids", {wid})) if w is not None else {wid}
         terms = []
         for key, recs in (getattr(self, "military_post_history", None) or {}).items():
             for rec in recs or []:
-                if rec.get("mid") in ids:
+                if rec.get("mid") == wid:
                     terms.append({**rec, "station": key[0], "post": key[1]})
         terms.sort(key=lambda r: r.get("start_year", 0))
         return terms
