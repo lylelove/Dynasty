@@ -91,18 +91,65 @@ class FamilyMixin:
         if not p or p.gender != "M":
             return False
 
-        # Check if any male descendants are alive
-        descendant_ids = self.get_descendants(pid)
-        has_alive_male_heir = False
-        for d_id in descendant_ids:
-            d = self.get_person_by_id(d_id)
-            if d and d.gender == "M" and d.is_alive:
-                has_alive_male_heir = True
-                break
+        # 绝嗣只需确认是否存在一名在世男性后裔；找到后即可停止遍历。
+        pending = list(reversed(p.children))
+        seen = {pid}
+        while pending:
+            descendant_id = pending.pop()
+            if descendant_id in seen:
+                continue
+            seen.add(descendant_id)
+            descendant = self.get_person_by_id(descendant_id)
+            if not descendant:
+                continue
+            if descendant.gender == "M" and descendant.is_alive:
+                return False
+            # 保持与 get_descendants 相同的深度优先顺序，并防止谱系环路。
+            pending.extend(reversed(descendant.children))
 
-        return not has_alive_male_heir
+        return True
 
-    def _is_title_deposed(self, person):
+    def _legacy_title_deposition_index(self):
+        """Index legacy structured deposition events for one title operation.
+
+        The fallback marker is valid only for a unique person name and an
+        event inside that person's lifetime. Build those facts in two passes
+        so callers checking many heirs do not rescan the full roster and
+        chronicle for every candidate.
+        """
+        people_by_name = {}
+        duplicate_names = set()
+        for person in self.people:
+            name = person.name
+            try:
+                hash(name)
+            except TypeError:
+                continue  # Unhashable legacy names cannot be indexed; skip them.
+            if name in people_by_name:
+                duplicate_names.add(name)
+            else:
+                people_by_name[name] = person
+
+        deposed_ids = set()
+        for event in getattr(self, "event_happened", ()):
+            if event.get("subject_role") != "废为庶人":
+                continue
+            name = event.get("subject")
+            try:
+                hash(name)
+            except TypeError:
+                continue  # Unhashable subjects are outside this index's policy.
+            if name in duplicate_names:
+                continue
+            person = people_by_name.get(name)
+            event_year = event.get("year")
+            if (person is not None and type(event_year) is int
+                    and person.birth_year <= event_year <= self.year
+                    and (person.death_year < 0 or event_year <= person.death_year)):
+                deposed_ids.add(person.id)
+        return deposed_ids
+
+    def _is_title_deposed(self, person, legacy_deposed_ids=None):
         """罪废只及本人，不由无爵、累计不法次数或父系身份推断。
 
         新局在实际废爵时置标记，动态字段随 Person 原样入档。旧档仅以
@@ -111,6 +158,11 @@ class FamilyMixin:
         """
         if getattr(person, "title_deposed", False):
             return True
+        if legacy_deposed_ids is not None:
+            if person.id in legacy_deposed_ids:
+                person.title_deposed = True
+                return True
+            return False
         if sum(p.name == person.name for p in self.people) != 1:
             return False
         for event in getattr(self, "event_happened", ()):

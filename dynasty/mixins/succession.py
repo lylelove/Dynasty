@@ -49,13 +49,17 @@ class SuccessionMixin:
             pending.extend(reversed(self.get_sons_by_birth(son, alive_only=False)))
         return None
 
-    def find_title_heir_of_line(self, person, exclude_ids=None):
+    def find_title_heir_of_line(
+        self, person, exclude_ids=None, legacy_deposed_ids=None,
+    ):
         """宗爵专用：帝储整支避让，罪废仅跳过本人，未受罚后裔仍可代位。
 
         只沿现有 children 父链；过继者属于嗣父，不借 adopted_from
         回本生支。皇位/储位仍用不含罪废政策的 find_heir_of_line。
         """
         exclude_ids = exclude_ids or ()
+        if legacy_deposed_ids is None:
+            legacy_deposed_ids = self._legacy_title_deposition_index()
         seen = {person.id}
         pending = list(reversed(self.get_sons_by_birth(person, alive_only=False)))
         while pending:
@@ -63,7 +67,7 @@ class SuccessionMixin:
             if son.id in exclude_ids or son.id in seen:
                 continue
             seen.add(son.id)
-            if son.is_alive and not self._is_title_deposed(son):
+            if son.is_alive and not self._is_title_deposed(son, legacy_deposed_ids):
                 return son
             pending.extend(reversed(self.get_sons_by_birth(son, alive_only=False)))
         return None
@@ -72,6 +76,7 @@ class SuccessionMixin:
         # 明制：仅皇帝与亲王/郡王有储贰（皇太子、王世子、王长子）；
         # 将军中尉无封国无承袭，不标世子
         # 先清空在世者旧标记（已故者保留，供当年身后谥号用），再重标正统
+        legacy_deposed_ids = self._legacy_title_deposition_index()
         for p in self.people:
             if p.is_alive:
                 p.is_heir = False
@@ -84,7 +89,10 @@ class SuccessionMixin:
                 else:
                     exclude = {pid for pid in (self.current_emperor_pid, self.next_emperor_pid)
                                if pid is not None}
-                    rightful = self.find_title_heir_of_line(p, exclude_ids=exclude)
+                    rightful = self.find_title_heir_of_line(
+                        p, exclude_ids=exclude,
+                        legacy_deposed_ids=legacy_deposed_ids,
+                    )
                 if rightful and rightful.is_alive:
                     rightful.is_heir = True
 

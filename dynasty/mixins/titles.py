@@ -250,7 +250,7 @@ class TitlesMixin:
         from dynasty.mixins.local_gov import PROVINCES
         return random.choice(PROVINCES)
 
-    def _grant_initial_titles(self):
+    def _grant_initial_titles(self, legacy_deposed_ids=None):
         """成年授爵（明制年十岁受封，游戏取 10 岁）。
 
         - 亲王/郡王：非世子者抽封号开府（封国挂省），世子不另封待承袭
@@ -259,6 +259,8 @@ class TitlesMixin:
         - 女封：帝女公主、亲王女郡主、郡王女县主（封号取美名池），余宗女无封
         """
         self._sync_fief_records()
+        if legacy_deposed_ids is None:
+            legacy_deposed_ids = self._legacy_title_deposition_index()
         # 本年待袭者先完成同封承袭，不能先开一个随即退还的临时新国。
         exclude = {pid for pid in (self.current_emperor_pid, self.next_emperor_pid)
                    if pid is not None}
@@ -267,7 +269,10 @@ class TitlesMixin:
             if (not deceased.is_alive and deceased.death_year == self.year
                     and deceased.gender == "M" and deceased.has_title
                     and deceased.title_rank in self.FIEF_RANKS):
-                heir = self.find_title_heir_of_line(deceased, exclude_ids=exclude)
+                heir = self.find_title_heir_of_line(
+                    deceased, exclude_ids=exclude,
+                    legacy_deposed_ids=legacy_deposed_ids,
+                )
                 if heir:
                     pending_heirs.add(heir.id)
         newly_enfeoffed = []
@@ -295,7 +300,7 @@ class TitlesMixin:
                     p.title_name = self.draw_female_title_name()
                 continue
 
-            if self._is_title_deposed(p):
+            if self._is_title_deposed(p, legacy_deposed_ids):
                 continue
             if p.has_title or p.id == self.current_emperor_pid:
                 continue
@@ -338,7 +343,7 @@ class TitlesMixin:
                 subject_role=role,
             )
 
-    def _inherit_fief(self, deceased):
+    def _inherit_fief(self, deceased, legacy_deposed_ids=None):
         """王府承袭（仅亲王/郡王）：嫡长（含代位）袭同封同爵（世袭罔替）；
         无后则过继侄嗣承封；再无则除国、封号还池。"""
         self._sync_fief_records()
@@ -347,7 +352,12 @@ class TitlesMixin:
             pid for pid in (self.current_emperor_pid, self.next_emperor_pid)
             if pid is not None
         }
-        heir = self.find_title_heir_of_line(deceased, exclude_ids=exclude)
+        if legacy_deposed_ids is None:
+            legacy_deposed_ids = self._legacy_title_deposition_index()
+        heir = self.find_title_heir_of_line(
+            deceased, exclude_ids=exclude,
+            legacy_deposed_ids=legacy_deposed_ids,
+        )
         if heir and heir.id == deceased.id:
             heir = None
 
@@ -418,7 +428,8 @@ class TitlesMixin:
             )
 
     def gamemin_family_shihao_titles(self):
-        self._grant_initial_titles()
+        legacy_deposed_ids = self._legacy_title_deposition_index()
+        self._grant_initial_titles(legacy_deposed_ids)
 
         for p in self.people:
             if p.is_alive:
@@ -435,7 +446,7 @@ class TitlesMixin:
 
                 # 封爵承袭：仅亲王/郡王世袭罔替；将军中尉身故无承袭
                 if p.gender == "M" and p.has_title and p.title_rank in self.FIEF_RANKS:
-                    self._inherit_fief(p)
+                    self._inherit_fief(p, legacy_deposed_ids)
 
     def _heir_of_fief(self, person):
         """是否为亲王/郡王（或皇帝）之储贰，身后可得世子/长子谥。"""

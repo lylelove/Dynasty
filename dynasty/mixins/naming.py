@@ -292,12 +292,13 @@ class NamingMixin:
         # 开国皇帝用字辈第1代
         poem = self.zibei_combo.currentText().strip() if hasattr(self, "zibei_combo") else ""
         self.zibei_poem = poem or (self.zibei_options[0] if self.zibei_options else "元亨利贞祥")
-        while True:
-            self.emperor_lastname = self.generate_given_name("M", generation=1, use_zibei=True)
-            candidate = self.emperor_firstname + self.emperor_lastname
-            if candidate not in self.used_emperor_names and not self.is_name_used(candidate):
-                self.emperor = candidate
-                break
+        self.emperor = self.generate_full_name(
+            gender="M",
+            surname=self.emperor_firstname,
+            generation=1,
+            use_zibei=True,
+        )
+        self.emperor_lastname = self.emperor[len(self.emperor_firstname):]
         self.emperor_input.setText(self.emperor)
 
     def current_emperor_theme_anchor(self):
